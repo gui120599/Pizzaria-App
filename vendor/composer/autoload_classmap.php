@@ -43,6 +43,7 @@ return array(
     'App\\Console\\Commands\\LimparPush' => $baseDir . '/app/Console/Commands/LimparPush.php',
     'App\\Console\\Commands\\LiquidarRecebiveis' => $baseDir . '/app/Console/Commands/LiquidarRecebiveis.php',
     'App\\Console\\Commands\\MigrarTaxaEntregaAdicionais' => $baseDir . '/app/Console/Commands/MigrarTaxaEntregaAdicionais.php',
+    'App\\Console\\Commands\\NfceReemitirRejeitadas' => $baseDir . '/app/Console/Commands/NfceReemitirRejeitadas.php',
     'App\\Console\\Commands\\NfeNumeracaoDefinir' => $baseDir . '/app/Console/Commands/NfeNumeracaoDefinir.php',
     'App\\Console\\Commands\\NfeSincronizarStatus' => $baseDir . '/app/Console/Commands/NfeSincronizarStatus.php',
     'App\\Console\\Commands\\NormalizarDocumentosClientes' => $baseDir . '/app/Console/Commands/NormalizarDocumentosClientes.php',

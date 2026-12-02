@@ -1041,6 +1041,7 @@ class ComposerStaticInit5ab1db59f69ab376e1219686675b6f06
         'App\\Console\\Commands\\LimparPush' => __DIR__ . '/../..' . '/app/Console/Commands/LimparPush.php',
         'App\\Console\\Commands\\LiquidarRecebiveis' => __DIR__ . '/../..' . '/app/Console/Commands/LiquidarRecebiveis.php',
         'App\\Console\\Commands\\MigrarTaxaEntregaAdicionais' => __DIR__ . '/../..' . '/app/Console/Commands/MigrarTaxaEntregaAdicionais.php',
+        'App\\Console\\Commands\\NfceReemitirRejeitadas' => __DIR__ . '/../..' . '/app/Console/Commands/NfceReemitirRejeitadas.php',
         'App\\Console\\Commands\\NfeNumeracaoDefinir' => __DIR__ . '/../..' . '/app/Console/Commands/NfeNumeracaoDefinir.php',
         'App\\Console\\Commands\\NfeSincronizarStatus' => __DIR__ . '/../..' . '/app/Console/Commands/NfeSincronizarStatus.php',
         'App\\Console\\Commands\\NormalizarDocumentosClientes' => __DIR__ . '/../..' . '/app/Console/Commands/NormalizarDocumentosClientes.php',
