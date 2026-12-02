@@ -96,6 +96,12 @@ class Cliente extends Model
         return $this->hasMany(Lancamento::class, 'cliente_id');
     }
 
+    /** Extrato do crédito EM HAVER (pré-pago) — não confundir com o fiado (lancamentosReceber). */
+    public function haverMovimentos()
+    {
+        return $this->hasMany(ClienteHaverMovimento::class, 'chm_cliente_id');
+    }
+
     /** Soma do saldo em aberto (Pendente/Parcial) dos títulos a receber deste cliente. */
     public function saldoDevedor(): float
     {

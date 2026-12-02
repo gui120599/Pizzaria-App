@@ -113,6 +113,24 @@ class FinalizacaoVendaServiceTest extends TestCase
         $this->assertSame('FINALIZADA', $vendaFinalizada->venda_status);
     }
 
+    /** Venda 33222: R$ 68,77 a mais que o troco não explica — antes passava. */
+    public function test_bloqueia_finalizacao_com_recebido_acima_do_total_que_o_troco_nao_explica(): void
+    {
+        $sessaoCaixa = $this->sessaoCaixaAberta(0);
+        $venda = Venda::create([
+            'venda_status' => 'INICIADA',
+            'venda_sessao_caixa_id' => $sessaoCaixa->id,
+            'venda_valor_total' => 418.70,
+            'venda_valor_pago' => 537.47,
+            'venda_valor_troco' => 50.00,
+        ]);
+
+        $this->expectException(VendaNaoFinalizavelException::class);
+        $this->expectExceptionMessage('118,77');
+
+        $this->service->finalizar($venda);
+    }
+
     public function test_bloqueia_finalizacao_com_pagamento_insuficiente(): void
     {
         $sessaoCaixa = $this->sessaoCaixaAberta();

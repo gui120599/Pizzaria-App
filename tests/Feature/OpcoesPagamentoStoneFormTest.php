@@ -58,7 +58,7 @@ class OpcoesPagamentoStoneFormTest extends TestCase
             ->callTableAction('create', data: $this->dadosBase('cash'))
             ->assertHasTableActionErrors(['opcaopag_stone_integrada']);
 
-        $this->assertSame(0, OpcoesPagamento::count());
+        $this->assertSame(0, OpcoesPagamento::where('opcaopag_haver_cliente', false)->count());
     }
 
     /** #6c — duas formas que permitem Stone com o mesmo Código NF-e deixam o pagamento da maquininha ambíguo. */

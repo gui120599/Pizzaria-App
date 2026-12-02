@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Enums\StonePedidoModo;
 use App\Enums\StonePedidoOrigem;
 use App\Enums\StonePedidoStatus;
 use App\Exceptions\NfeIoException;
@@ -31,7 +32,12 @@ use Illuminate\Support\Facades\Log;
  *      pedido pode existir na maquininha. A procura vale por 24 h; depois é
  *      manual ("Informar Order ID" ou "Liberar cobrança");
  *   6. vendas FINALIZADAS pelo webhook (origem Pedido/SessaoMesa) que ficaram
- *      sem NFC-e automática: emite direto, sem fila (ver emitirNfcesPendentes()).
+ *      sem NFC-e automática: emite direto, sem fila (ver emitirNfcesPendentes());
+ *   7. ordens Listado fora do saldo (paga em parte ainda aberta no POS, ou
+ *      maior que o que a venda deve): refaz o ajuste que falhou depois do
+ *      webhook ou do pagamento manual (ver ajustarCobrancasListadoAoSaldo()).
+ * O passo 2 também consulta as PAGAS EM PARTE: um segundo charge.paid perdido
+ * deixaria o saldo exibido maior que o real.
  */
 class StoneConciliarPedidos extends Command
 {
@@ -56,10 +62,11 @@ class StoneConciliarPedidos extends Command
         $resolvidos = $this->resolverIndeterminados($recebimento);
         $expirados = $this->expirarAntigos();
         $nfces = $this->emitirNfcesPendentes($emissaoNfe);
+        $ajustados = $this->ajustarListadosAoSaldo($recebimento);
 
         $this->table(
-            ['Fechados', 'Recuperados', 'Vendas geradas', 'Indeterminados resolvidos', 'Expirados', 'NFC-e emitidas'],
-            [[$fechados, $recuperados, $vendasGeradas, $resolvidos, $expirados, $nfces]],
+            ['Fechados', 'Recuperados', 'Vendas geradas', 'Indeterminados resolvidos', 'Expirados', 'NFC-e emitidas', 'Listados ajustados'],
+            [[$fechados, $recuperados, $vendasGeradas, $resolvidos, $expirados, $nfces, $ajustados]],
         );
 
         return self::SUCCESS;
@@ -92,8 +99,9 @@ class StoneConciliarPedidos extends Command
     {
         $limite = now()->subMinutes((int) $this->option('minutos-perdido'));
 
-        $pedidos = StonePedido::where('stp_status', StonePedidoStatus::Aguardando->value)
+        $pedidos = StonePedido::whereIn('stp_status', [StonePedidoStatus::Aguardando->value, StonePedidoStatus::PagoParcial->value])
             ->whereNotNull('stp_order_id')
+            ->whereNull('stp_fechado_em')
             ->where('created_at', '<', $limite)
             ->get();
 
@@ -113,6 +121,42 @@ class StoneConciliarPedidos extends Command
         }
 
         return $recuperados;
+    }
+
+    /**
+     * Vendas abertas com ordem Listado pendente há mais de um minuto: o ajuste
+     * é idempotente (sem parcial nem excesso, não chama a Stone).
+     */
+    private function ajustarListadosAoSaldo(StoneRecebimentoService $recebimento): int
+    {
+        if (! config('services.stone.listado_renovar_saldo')) {
+            return 0;
+        }
+
+        $vendaIds = StonePedido::where('stp_modo', StonePedidoModo::Listado->value)
+            ->whereIn('stp_status', [StonePedidoStatus::Aguardando->value, StonePedidoStatus::PagoParcial->value])
+            ->whereNotNull('stp_venda_id')
+            ->whereNotNull('stp_order_id')
+            ->whereNull('stp_fechado_em')
+            ->where('updated_at', '<', now()->subMinute())
+            ->whereHas('venda', fn ($query) => $query->where('venda_status', 'INICIADA'))
+            ->distinct()
+            ->pluck('stp_venda_id');
+
+        $ajustados = 0;
+        foreach (Venda::whereIn('id', $vendaIds)->get() as $venda) {
+            try {
+                if ($recebimento->ajustarCobrancasListadoAoSaldo($venda)) {
+                    $ajustados++;
+                }
+            } catch (\Throwable $e) {
+                Log::channel('stone')->error('Conciliação: falha ao ajustar Listado ao saldo', [
+                    'venda_id' => $venda->id, 'erro' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        return $ajustados;
     }
 
     /**

@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\FormaTrocoEnum;
 use App\Services\ConsumoCarteiraService;
+use App\Services\HaverClienteService;
 use App\Services\TaxaMaquininhaService;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -22,6 +23,7 @@ class PagamentosVenda extends Model
         'pg_venda_maquininha_id',
         'pg_venda_numero_autorizacao_cartao',
         'pg_venda_tipo_integracao',
+        'pg_venda_stone_charge_id',
         'pg_venda_valor_pagamento',
         'pg_venda_valor_recebido',
         'pg_venda_valor_pago_pelo_cliente',
@@ -57,8 +59,12 @@ class PagamentosVenda extends Model
             }
         });
 
-        // Pagamento removido/trocado: devolve à carteira o que foi consumido em pizza.
-        static::deleting(fn (PagamentosVenda $pagamento) => app(ConsumoCarteiraService::class)->estornarDoPagamento($pagamento->id));
+        // Pagamento removido/trocado: devolve à carteira o que foi consumido em pizza
+        // e ao haver do cliente o que foi consumido do crédito pré-pago.
+        static::deleting(function (PagamentosVenda $pagamento): void {
+            app(ConsumoCarteiraService::class)->estornarDoPagamento($pagamento->id);
+            app(HaverClienteService::class)->estornarDoPagamento($pagamento->id);
+        });
     }
 
     /** Forma combinada no pedido que originou este pagamento (lançada pelo Nova Venda). */

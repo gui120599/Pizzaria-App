@@ -11,8 +11,10 @@ use App\Exceptions\AlteracaoVendaException;
 use App\Exceptions\CarteiraInfluenciadorException;
 use App\Exceptions\EstoqueInsuficienteException;
 use App\Exceptions\FinanceiroException;
+use App\Exceptions\HaverClienteException;
 use App\Exceptions\ItemNaoDivisivelException;
 use App\Exceptions\NfeIoException;
+use App\Exceptions\PagamentoAcimaDoSaldoException;
 use App\Exceptions\StoneConnectException;
 use App\Exceptions\StoneResultadoDesconhecidoException;
 use App\Exceptions\VendaNaoFinalizavelException;
@@ -47,6 +49,7 @@ use App\Services\DivisaoItemPedidoService;
 use App\Services\EstoqueService;
 use App\Services\FinalizacaoVendaService;
 use App\Services\Financeiro\RecebimentoFiadoService;
+use App\Services\HaverClienteService;
 use App\Services\LancamentoItensVendaService;
 use App\Services\LancamentoPagamentosVendaService;
 use App\Services\Nfe\EmissaoNfeAutomaticaService;
@@ -56,6 +59,7 @@ use App\Services\TaxaServicoVendaService;
 use App\Services\VendaService;
 use App\Support\ContaMesa;
 use App\Support\RateioCentavos;
+use App\Support\SaldoVenda;
 use BackedEnum;
 use Carbon\Carbon;
 use Filament\Actions\Action;
@@ -235,6 +239,16 @@ class OperarVenda extends Page
     public bool $vendaFiado = false;
 
     public ?string $fiadoVencimento = null;
+
+    // ── EM HAVER (crédito pré-pago do cliente) ───────────────────────────────
+    public bool $modalGerarHaverAberto = false;
+
+    public float $valorGerarHaver = 0;
+
+    public ?string $observacaoGerarHaver = null;
+
+    /** O modal de recebimento também recebe o adiantamento em haver do cliente da venda. */
+    public bool $recebimentoEhAdiantamentoHaver = false;
 
     // ── Modal Registrar recebimento (aba Pendentes) ──────────────────────────
     public bool $modalRecebimentoAberto = false;
@@ -1536,6 +1550,27 @@ class OperarVenda extends Page
         return max(0, round((float) $this->venda->venda_valor_total - (float) $this->venda->venda_valor_pago, 2));
     }
 
+    /** Saldo das cobranças Stone pendentes da venda (solicitado − já pago). */
+    #[Computed]
+    public function valorAguardandoMaquininha(): float
+    {
+        return $this->venda ? SaldoVenda::aguardandoNaMaquininha($this->venda) : 0.0;
+    }
+
+    /** O que ainda pode ir para a maquininha: restante − o que já aguarda nela (mesma conta do servidor ao enviar). */
+    #[Computed]
+    public function valorDevidoStone(): float
+    {
+        return $this->venda ? app(StoneRecebimentoService::class)->valorDevido($this->venda) : 0.0;
+    }
+
+    /** Recebido a mais que o total e ainda sem destino (não virou haver). */
+    #[Computed]
+    public function excedenteVenda(): float
+    {
+        return $this->venda ? SaldoVenda::excedente($this->venda) : 0.0;
+    }
+
     /** Pedidos cujos itens já estão lançados nesta venda (via item_pedido_venda_id). */
     #[Computed]
     public function pedidosLancadosNestaVenda()
@@ -1621,6 +1656,12 @@ class OperarVenda extends Page
         $this->formaTroco = $this->trocoPadraoDaOpcao();
         $this->limparCarteira();
         $this->restaurarModoRecebimento();
+
+        // Em haver: já sugere o máximo que o saldo do cliente cobre.
+        if ($this->opcaoPagamentoSelecionadaId && OpcoesPagamento::find($this->opcaoPagamentoSelecionadaId)?->ehHaverCliente()) {
+            $this->valorPagamento = $this->haverDoCliente['limite'] ?? 0.0;
+            $this->valorPagoPeloCliente = 0;
+        }
     }
 
     /** A escolha só aparece para forma que permite Stone com maquininha Connect cadastrada; fora disso, sempre manual. */
@@ -1631,6 +1672,7 @@ class OperarVenda extends Page
         return $opcao !== null
             && $opcao->permiteCobrarStone()
             && ! $opcao->ehCarteiraInfluenciador()
+            && ! $opcao->ehHaverCliente()
             && $this->pagamentoEmEdicaoId === null
             && $this->maquininhasStone->isNotEmpty();
     }
@@ -1677,6 +1719,10 @@ class OperarVenda extends Page
             $codigo = app(CodigoResgateService::class)->consultar($this->codigoCarteira, Auth::id());
         } catch (CarteiraInfluenciadorException $e) {
             $this->addError('codigoCarteira', $e->getMessage());
+
+            return;
+        } catch (PagamentoAcimaDoSaldoException $e) {
+            $this->addError('valorPagamento', $e->getMessage());
 
             return;
         }
@@ -2085,7 +2131,7 @@ class OperarVenda extends Page
         // estado da tela, então o servidor revalida: forma que não permite,
         // edição de pagamento e carteira de influenciador são sempre manuais.
         if ($this->modoRecebimento === 'stone') {
-            if (! $opcaoPagamento->permiteCobrarStone() || $opcaoPagamento->ehCarteiraInfluenciador() || $this->pagamentoEmEdicaoId !== null) {
+            if (! $opcaoPagamento->permiteCobrarStone() || $opcaoPagamento->ehCarteiraInfluenciador() || $opcaoPagamento->ehHaverCliente() || $this->pagamentoEmEdicaoId !== null) {
                 $this->addError('valorPagamento', 'Esta forma de pagamento não pode ser cobrada na maquininha Stone. Lance o pagamento manualmente.');
 
                 return;
@@ -2098,6 +2144,12 @@ class OperarVenda extends Page
 
         if ($opcaoPagamento->opcaopag_carteira_influenciador) {
             $this->registrarPagamentoCarteira($venda, $opcaoPagamento);
+
+            return;
+        }
+
+        if ($opcaoPagamento->ehHaverCliente()) {
+            $this->registrarPagamentoHaver($venda, $opcaoPagamento);
 
             return;
         }
@@ -2117,21 +2169,31 @@ class OperarVenda extends Page
             return;
         }
 
-        $pagamentoAntigo = null;
-        if ($this->pagamentoEmEdicaoId) {
-            $pagamentoAntigo = PagamentosVenda::find($this->pagamentoEmEdicaoId);
-            $pagamentoAntigo?->delete();
-            app(VendaService::class)->atualizarValoresdaVenda($this->vendaId);
-            $venda->refresh();
-        }
+        try {
+            // Edição = apaga o antigo e grava o novo; numa transação só, para a
+            // recusa do novo (passa do saldo) não deixar a venda sem o antigo.
+            DB::transaction(function () use ($venda, $opcaoPagamento, $valorRecebido, $valorPagoPeloCliente): void {
+                $pagamentoAntigo = null;
+                if ($this->pagamentoEmEdicaoId) {
+                    $pagamentoAntigo = PagamentosVenda::find($this->pagamentoEmEdicaoId);
+                    $pagamentoAntigo?->delete();
+                    app(VendaService::class)->atualizarValoresdaVenda($this->vendaId);
+                    $venda->refresh();
+                }
 
-        $this->gravarPagamento($venda, $opcaoPagamento, $valorRecebido, $valorPagoPeloCliente, FormaTrocoEnum::tryFrom((string) $this->formaTroco), [
-            'pg_venda_cartao_id' => $this->cartaoId ?: null,
-            'pg_venda_maquininha_id' => $opcaoPagamento->tipoMaquininha() ? ($this->maquininhaPagamentoId ?: null) : null,
-            'pg_venda_numero_autorizacao_cartao' => $this->numeroAutorizacaoCartao ?: null,
-            // Corrigir um pagamento que veio do pedido mantém o vínculo (retirar o pedido o desfaz).
-            'pg_venda_pagamento_pedido_id' => $pagamentoAntigo?->pg_venda_pagamento_pedido_id,
-        ]);
+                $this->gravarPagamento($venda, $opcaoPagamento, $valorRecebido, $valorPagoPeloCliente, FormaTrocoEnum::tryFrom((string) $this->formaTroco), [
+                    'pg_venda_cartao_id' => $this->cartaoId ?: null,
+                    'pg_venda_maquininha_id' => $opcaoPagamento->tipoMaquininha() ? ($this->maquininhaPagamentoId ?: null) : null,
+                    'pg_venda_numero_autorizacao_cartao' => $this->numeroAutorizacaoCartao ?: null,
+                    // Corrigir um pagamento que veio do pedido mantém o vínculo (retirar o pedido o desfaz).
+                    'pg_venda_pagamento_pedido_id' => $pagamentoAntigo?->pg_venda_pagamento_pedido_id,
+                ]);
+            });
+        } catch (PagamentoAcimaDoSaldoException $e) {
+            $this->addError('valorPagamento', $e->getMessage());
+
+            return;
+        }
 
         $this->fecharModalPagamento();
         $this->recarregarPagamentos();
@@ -2175,6 +2237,151 @@ class OperarVenda extends Page
 
         $this->fecharModalPagamento();
         $this->recarregarPagamentos();
+    }
+
+    /**
+     * Pagamento com o crédito EM HAVER do cliente da venda. O valor fica
+     * limitado ao menor entre o saldo e o restante; o pagamento e o débito no
+     * extrato saem na mesma transação (HaverClienteService::debitarConsumo).
+     */
+    private function registrarPagamentoHaver(Venda $venda, OpcoesPagamento $opcao): void
+    {
+        if ($this->pagamentoEmEdicaoId !== null) {
+            $this->addError('valorPagamento', 'Pagamento em haver não se edita: remova e lance de novo.');
+
+            return;
+        }
+
+        $cliente = $venda->venda_cliente_id ? Cliente::find($venda->venda_cliente_id) : null;
+
+        if (! $cliente) {
+            $this->addError('valorPagamento', 'Vincule o cliente à venda para pagar com o saldo em haver dele.');
+
+            return;
+        }
+
+        $valor = round((float) $this->valorPagamento, 2);
+        $limite = $this->haverDoCliente['limite'] ?? 0.0;
+
+        if ($valor <= 0 || $valor > $limite + 0.001) {
+            $this->addError('valorPagamento', 'O valor precisa ficar entre R$ 0,01 e R$ '.number_format($limite, 2, ',', '.').' (menor entre o saldo em haver e o restante).');
+
+            return;
+        }
+
+        try {
+            DB::transaction(function () use ($venda, $opcao, $valor, $cliente): void {
+                $pagamento = $this->gravarPagamento($venda, $opcao, $valor, $valor);
+                app(HaverClienteService::class)->debitarConsumo($cliente, $pagamento, $valor, Auth::user());
+            });
+        } catch (HaverClienteException|PagamentoAcimaDoSaldoException $e) {
+            $this->addError('valorPagamento', $e->getMessage());
+
+            return;
+        }
+
+        unset($this->haverDoCliente);
+        $this->fecharModalPagamento();
+        $this->recarregarPagamentos();
+    }
+
+    /**
+     * Saldo em haver do cliente da venda e o máximo que dá para usar agora.
+     *
+     * @return array{saldo: float, limite: float}|null
+     */
+    #[Computed]
+    public function haverDoCliente(): ?array
+    {
+        $venda = $this->venda;
+
+        if (! $venda?->venda_cliente_id) {
+            return null;
+        }
+
+        $saldo = app(HaverClienteService::class)->saldo($venda->venda_cliente_id);
+        $restante = max(0.0, SaldoVenda::restante($venda) - SaldoVenda::aguardandoNaMaquininha($venda));
+
+        return ['saldo' => $saldo, 'limite' => round(min(max(0.0, $saldo), $restante), 2)];
+    }
+
+    /** Excedente da venda (recebido a mais) vira crédito em haver do cliente escolhido. */
+    public function abrirModalGerarHaver(): void
+    {
+        if (! (Auth::user()?->can(HaverClienteService::PERMISSAO_LANCAR) ?? false)) {
+            Notification::make()->title('Sem permissão para gerar haver')->danger()->send();
+
+            return;
+        }
+
+        $this->valorGerarHaver = $this->excedenteVenda;
+        $this->observacaoGerarHaver = null;
+        $this->resetErrorBag('gerarHaver');
+        $this->modalGerarHaverAberto = true;
+    }
+
+    public function fecharModalGerarHaver(): void
+    {
+        $this->modalGerarHaverAberto = false;
+        $this->valorGerarHaver = 0;
+        $this->observacaoGerarHaver = null;
+    }
+
+    /** O cliente é o da venda (Selecionar cliente no card): o crédito fica no nome de quem pagou a mais. */
+    public function confirmarGerarHaver(): void
+    {
+        $this->resetErrorBag('gerarHaver');
+
+        $venda = Venda::find($this->vendaId);
+        $cliente = $venda?->venda_cliente_id ? Cliente::find($venda->venda_cliente_id) : null;
+
+        if (! $venda || ! $cliente) {
+            $this->addError('gerarHaver', 'Vincule à venda o cliente que vai ficar com o crédito.');
+
+            return;
+        }
+
+        try {
+            app(HaverClienteService::class)->creditarExcedente(
+                venda: $venda,
+                cliente: $cliente,
+                valor: round($this->valorGerarHaver, 2),
+                usuario: Auth::user(),
+                observacao: filled($this->observacaoGerarHaver) ? trim($this->observacaoGerarHaver) : null,
+            );
+        } catch (HaverClienteException $e) {
+            $this->addError('gerarHaver', $e->getMessage());
+
+            return;
+        }
+
+        Notification::make()
+            ->title('Crédito em haver gerado')
+            ->body('R$ '.number_format($this->valorGerarHaver, 2, ',', '.').' para '.$cliente->cliente_nome.'.')
+            ->success()
+            ->send();
+
+        $this->fecharModalGerarHaver();
+        unset($this->venda, $this->excedenteVenda, $this->haverDoCliente);
+    }
+
+    /** Cliente deixa dinheiro adiantado: entra no caixa como recebimento e vira saldo em haver. */
+    public function abrirModalAdiantamentoHaver(): void
+    {
+        if (! $this->venda?->venda_cliente_id) {
+            return;
+        }
+
+        if (! (Auth::user()?->can(HaverClienteService::PERMISSAO_LANCAR) ?? false)) {
+            Notification::make()->title('Sem permissão para receber adiantamento')->danger()->send();
+
+            return;
+        }
+
+        $this->fecharModalRecebimento();
+        $this->recebimentoEhAdiantamentoHaver = true;
+        $this->maquininhaRecebimentoId = Maquininha::padrao()?->id;
+        $this->modalRecebimentoAberto = true;
     }
 
     /**
@@ -2348,13 +2555,21 @@ class OperarVenda extends Page
 
         $opcaoPagamento = OpcoesPagamento::find($opcaoPagamentoId);
         $venda = Venda::find($this->vendaId);
-        $restante = $this->valorRestante;
 
-        if (! $opcaoPagamento || ! $venda || $restante <= 0) {
+        if (! $opcaoPagamento || ! $venda) {
             return;
         }
 
-        DB::transaction(function () use ($qtdPessoas, $opcaoPagamento, $venda, $restante) {
+        $dividido = DB::transaction(function () use ($qtdPessoas, $opcaoPagamento, $venda): bool {
+            // Com a venda travada: o que aguarda na maquininha não entra na divisão
+            // (senão o cliente pagaria duas vezes a mesma parte).
+            $venda = Venda::whereKey($venda->id)->lockForUpdate()->first();
+            $restante = round(SaldoVenda::restante($venda) - SaldoVenda::aguardandoNaMaquininha($venda), 2);
+
+            if ($restante <= 0) {
+                return false;
+            }
+
             $somaPago = 0.0;
 
             for ($i = 0; $i < $qtdPessoas; $i++) {
@@ -2376,7 +2591,15 @@ class OperarVenda extends Page
 
             $venda->venda_valor_pago += $somaPago;
             $venda->save();
+
+            return true;
         });
+
+        if (! $dividido) {
+            $this->addError('dividirConta', 'Não há saldo a dividir: a venda está quitada ou o restante já aguarda na maquininha.');
+
+            return;
+        }
 
         $this->fecharModalDividirConta();
         $this->recarregarPagamentos();
@@ -2612,6 +2835,7 @@ class OperarVenda extends Page
     public function fecharModalRecebimento(): void
     {
         $this->modalRecebimentoAberto = false;
+        $this->recebimentoEhAdiantamentoHaver = false;
         $this->lancamentoRecebimentoId = null;
         $this->valorRecebimento = 0;
         $this->formaRecebimento = null;
@@ -2629,6 +2853,12 @@ class OperarVenda extends Page
      */
     public function confirmarRecebimento(): void
     {
+        if ($this->recebimentoEhAdiantamentoHaver) {
+            $this->confirmarAdiantamentoHaver();
+
+            return;
+        }
+
         $lancamento = Lancamento::find($this->lancamentoRecebimentoId);
         if (! $lancamento || $this->valorRecebimento <= 0) {
             return;
@@ -2658,6 +2888,47 @@ class OperarVenda extends Page
         unset($this->debitosPendentes, $this->saldoDevedorDoCliente);
     }
 
+    private function confirmarAdiantamentoHaver(): void
+    {
+        $cliente = $this->venda?->venda_cliente_id ? Cliente::find($this->venda->venda_cliente_id) : null;
+        $forma = $this->formaRecebimento ? FormaPagamento::tryFrom($this->formaRecebimento) : null;
+
+        if (! $cliente || ! $forma || $this->valorRecebimento <= 0) {
+            Notification::make()->title('Informe o valor e a forma de recebimento')->warning()->send();
+
+            return;
+        }
+
+        $ehCartao = in_array($forma, [FormaPagamento::CartaoCredito, FormaPagamento::CartaoDebito], true);
+
+        try {
+            app(HaverClienteService::class)->creditarAdiantamento(
+                cliente: $cliente,
+                valor: $this->valorRecebimento,
+                forma: $forma,
+                sessaoCaixaId: $this->sessaoCaixaId,
+                usuario: Auth::user(),
+                observacao: filled($this->observacaoRecebimento) ? trim($this->observacaoRecebimento) : null,
+                cartaoId: $ehCartao ? $this->cartaoRecebimentoId : null,
+                numeroAutorizacaoCartao: $ehCartao ? $this->numeroAutorizacaoRecebimento : null,
+                maquininhaId: $this->maquininhaRecebimentoId,
+            );
+        } catch (HaverClienteException $e) {
+            Notification::make()->title('Adiantamento não registrado')->body($e->getMessage())->danger()->send();
+
+            return;
+        }
+
+        Notification::make()
+            ->title('Adiantamento em haver registrado')
+            ->body('R$ '.number_format($this->valorRecebimento, 2, ',', '.').' para '.$cliente->cliente_nome.'.')
+            ->success()
+            ->send();
+
+        $this->fecharModalRecebimento();
+        unset($this->haverDoCliente);
+    }
+
     public function abrirModalCancelar(): void
     {
         $this->modalCancelarAberta = true;
@@ -2676,7 +2947,13 @@ class OperarVenda extends Page
             return;
         }
 
-        app(FinalizacaoVendaService::class)->cancelar($venda, $this->motivoCancelamento);
+        try {
+            app(FinalizacaoVendaService::class)->cancelar($venda, $this->motivoCancelamento);
+        } catch (HaverClienteException $e) {
+            Notification::make()->title('Não foi possível cancelar')->body($e->getMessage())->danger()->send();
+
+            return;
+        }
 
         $this->redirect(static::getUrl());
     }

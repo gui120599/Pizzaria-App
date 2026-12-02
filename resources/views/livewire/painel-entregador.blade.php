@@ -74,7 +74,7 @@
 
                             <div class="flex justify-between font-bold text-base text-gray-900 border-t border-gray-100 pt-3">
                                 <span>Total a cobrar</span>
-                                <span>R$ {{ number_format($pedido->pedido_valor_total, 2, ',', '.') }}</span>
+                                <span>R$ {{ number_format($this->valorACobrar($pedido), 2, ',', '.') }}</span>
                             </div>
                         </div>
 
@@ -162,7 +162,7 @@
 
                         <div class="flex justify-between font-bold text-base text-gray-900 border-t border-gray-100 pt-3">
                             <span>Total a cobrar</span>
-                            <span>R$ {{ number_format($pedido->pedido_valor_total, 2, ',', '.') }}</span>
+                            <span>R$ {{ number_format($this->valorACobrar($pedido), 2, ',', '.') }}</span>
                         </div>
                     </div>
 

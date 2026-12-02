@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\HaverClienteException;
 use App\Exceptions\VendaNaoFinalizavelException;
 use App\Http\Requests\StoreVendaRequest;
 use App\Http\Requests\UpdateVendaRequest;
@@ -325,14 +326,22 @@ class VendaController extends Controller
             return response()->json(['error' => 'Venda não encontrada'], 404);
         }
 
-        app(FinalizacaoVendaService::class)->cancelar($venda, $request->input('venda_motivo_cancelamento'));
+        try {
+            app(FinalizacaoVendaService::class)->cancelar($venda, $request->input('venda_motivo_cancelamento'));
+        } catch (HaverClienteException $e) {
+            return response()->json(['error' => $e->getMessage()], 422);
+        }
 
         return response()->json(['success' => 'Venda cancelada com sucesso!'], 200);
     }
 
     public function cancelarVendaWeb(Request $request, Venda $venda)
     {
-        app(FinalizacaoVendaService::class)->cancelar($venda, $request->input('venda_motivo_cancelamento'));
+        try {
+            app(FinalizacaoVendaService::class)->cancelar($venda, $request->input('venda_motivo_cancelamento'));
+        } catch (HaverClienteException $e) {
+            return redirect()->back()->with('error', $e->getMessage());
+        }
 
         return redirect()->back()->with('success', 'Venda #'.$venda->id.' cancelada. Os itens estão livres para nova venda.');
     }

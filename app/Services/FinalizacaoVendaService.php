@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Enums\StatusLancamento;
 use App\Enums\TipoLancamento;
+use App\Exceptions\HaverClienteException;
 use App\Exceptions\VendaNaoFinalizavelException;
 use App\Http\Requests\StoreClienteRequest;
 use App\Models\Cliente;
@@ -17,6 +18,7 @@ use App\Models\SessaoMesa;
 use App\Models\Venda;
 use App\Rules\TelefoneBrasileiro;
 use App\Support\ContaMesa;
+use App\Support\SaldoVenda;
 use App\Support\Telefone;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
@@ -102,7 +104,8 @@ class FinalizacaoVendaService
                     'mov_venda_id' => $venda->id,
                     'mov_descricao' => 'VENDA: '.$venda->id,
                     'mov_tipo' => 'ENTRADA',
-                    'mov_valor' => $venda->venda_valor_pago,
+                    // Consumo de EM HAVER não é dinheiro novo: entrou quando o crédito foi gerado.
+                    'mov_valor' => round((float) $venda->venda_valor_pago - SaldoVenda::pagoComHaver($venda), 2),
                 ]);
 
                 $this->movimentacaoCaixa->recalcularSaldoFinal($sessaoCaixa);
@@ -115,26 +118,34 @@ class FinalizacaoVendaService
         });
     }
 
-    public function cancelar(Venda $venda, ?string $motivo, ?int $usuarioId = null): Venda
+    /**
+     * @throws HaverClienteException o excedente da venda virou haver e o cliente já o consumiu
+     */
+    public function cancelar(Venda $venda, ?string $motivo, ?int $usuarioId = null, bool $exigirSaldoHaver = true): Venda
     {
-        $venda->update([
-            'venda_status' => 'CANCELADA',
-            'venda_motivo_cancelamento' => $motivo,
-            'venda_usuario_cancelou_id' => $usuarioId ?? Auth::id(),
-            'venda_datahora_cancelada' => Carbon::now(),
-        ]);
+        // Pagamentos continuam gravados na venda cancelada: o consumo de haver
+        // precisa voltar ao cliente (e o crédito gerado por ela, sair) aqui.
+        return DB::transaction(function () use ($venda, $motivo, $usuarioId, $exigirSaldoHaver): Venda {
+            app(HaverClienteService::class)->estornarDaVenda($venda, $motivo, $exigirSaldoHaver);
 
-        ItensPedido::where('item_pedido_venda_id', $venda->id)
-            ->update(['item_pedido_venda_id' => null, 'item_pedido_item_venda_id' => null]);
+            $venda->update([
+                'venda_status' => 'CANCELADA',
+                'venda_motivo_cancelamento' => $motivo,
+                'venda_usuario_cancelou_id' => $usuarioId ?? Auth::id(),
+                'venda_datahora_cancelada' => Carbon::now(),
+            ]);
 
-        return $venda->fresh();
+            ItensPedido::where('item_pedido_venda_id', $venda->id)
+                ->update(['item_pedido_venda_id' => null, 'item_pedido_item_venda_id' => null]);
+
+            return $venda->fresh();
+        });
     }
 
     private function validarPagamento(Venda $venda, bool $permitirSaldoAberto = false): void
     {
         $total = round((float) $venda->venda_valor_total, 2);
         $pago = round((float) $venda->venda_valor_pago, 2);
-        $troco = round((float) $venda->venda_valor_troco, 2);
 
         if ($total <= 0) {
             return;
@@ -144,8 +155,15 @@ class FinalizacaoVendaService
             throw new VendaNaoFinalizavelException('Valor pago insuficiente para finalizar a venda.');
         }
 
-        if (($pago - $total) > self::TOLERANCIA_CENTAVOS && $troco <= self::TOLERANCIA_CENTAVOS) {
-            throw new VendaNaoFinalizavelException('O valor recebido excede o total da venda, mas nenhum troco foi informado. Ajuste o valor recebido para o total ou informe o valor pago pelo cliente para gerar o troco.');
+        // venda_valor_pago já é o RECEBIDO (o troco fica de fora, em venda_valor_troco):
+        // pago acima do total é dinheiro a mais que precisa de destino, com ou sem troco.
+        $excedente = SaldoVenda::excedente($venda);
+
+        if ($excedente > self::TOLERANCIA_CENTAVOS) {
+            throw new VendaNaoFinalizavelException(sprintf(
+                'A venda recebeu R$ %s a mais que o total. Gere crédito em haver para o cliente, estorne o excedente na maquininha ou corrija o pagamento antes de finalizar.',
+                number_format($excedente, 2, ',', '.'),
+            ));
         }
     }
 

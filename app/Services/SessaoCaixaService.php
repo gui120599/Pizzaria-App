@@ -17,6 +17,7 @@ use App\Models\MovimentacoesSessaoCaixa;
 use App\Models\SessaoCaixa;
 use App\Models\Venda;
 use App\Services\Financeiro\MovimentacaoService;
+use App\Support\SaldoVenda;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
@@ -256,7 +257,7 @@ class SessaoCaixaService
                     'mov_venda_id' => $venda->id,
                     'mov_descricao' => 'VENDA: '.$venda->id,
                     'mov_tipo' => 'ENTRADA',
-                    'mov_valor' => $venda->venda_valor_pago,
+                    'mov_valor' => round((float) $venda->venda_valor_pago - SaldoVenda::pagoComHaver($venda), 2),
                 ]);
             }
 

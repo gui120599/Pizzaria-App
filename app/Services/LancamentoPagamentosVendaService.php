@@ -3,12 +3,19 @@
 namespace App\Services;
 
 use App\Enums\FormaTrocoEnum;
+use App\Enums\StonePedidoModo;
+use App\Enums\StonePedidoStatus;
+use App\Exceptions\PagamentoAcimaDoSaldoException;
 use App\Models\Maquininha;
 use App\Models\OpcoesPagamento;
 use App\Models\PagamentosVenda;
 use App\Models\Pedido;
+use App\Models\StonePedido;
 use App\Models\Venda;
+use App\Services\Stone\StoneRecebimentoService;
+use App\Support\SaldoVenda;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Grava pagamentos numa Venda — extraído sem alteração de comportamento de
@@ -26,43 +33,104 @@ class LancamentoPagamentosVendaService
      * (PagamentosVendaController::store).
      *
      * Com troco, grava de onde ele saiu: o informado ou, sem informar, o
-     * padrão da forma (FormaTrocoEnum).
+     * padrão da forma (FormaTrocoEnum). Nunca passa do saldo da venda
+     * (garantirQueCabeNoSaldo), conferido com a venda travada.
      *
      * @param  array<string, mixed>  $extras  Colunas adicionais do PagamentosVenda (cartão, maquininha, vínculo com o pedido)
+     *
+     * @throws PagamentoAcimaDoSaldoException
      */
     public function gravar(Venda $venda, OpcoesPagamento $opcaoPagamento, float $valorRecebido, float $valorPagoPeloCliente, ?FormaTrocoEnum $formaTroco = null, array $extras = []): PagamentosVenda
     {
-        $valorAcrescimo = 0.0;
-        $valorDesconto = 0.0;
-        $valorTroco = max(0, round($valorPagoPeloCliente - $valorRecebido, 2));
+        $pagamento = DB::transaction(function () use ($venda, $opcaoPagamento, $valorRecebido, $valorPagoPeloCliente, $formaTroco, $extras): PagamentosVenda {
+            // Lock na venda: dois lançamentos simultâneos não passam juntos do saldo.
+            // Copia o estado travado para a instância de quem chamou, que segue usando-a.
+            $travada = Venda::whereKey($venda->id)->lockForUpdate()->firstOrFail();
+            $venda->setRawAttributes($travada->getAttributes(), true);
 
-        $tipoTaxa = $opcaoPagamento->opcaopag_tipo_taxa;
-        if ($tipoTaxa === 'ACRESCENTAR') {
-            $valorAcrescimo = round($valorRecebido * (float) $opcaoPagamento->opcaopag_valor_percentual_taxa / 100, 2);
-        } elseif ($tipoTaxa === 'DESCONTAR') {
-            $valorDesconto = round($valorRecebido * (float) $opcaoPagamento->opcaopag_valor_percentual_taxa / 100, 2);
-        }
+            $this->garantirQueCabeNoSaldo($venda, $valorRecebido);
 
-        $pagamento = PagamentosVenda::create($extras + [
-            'pg_venda_venda_id' => $venda->id,
-            'pg_venda_opcaopagamento_id' => $opcaoPagamento->id,
-            'pg_venda_valor_pagamento' => $valorRecebido,
-            'pg_venda_valor_recebido' => $valorRecebido,
-            'pg_venda_valor_pago_pelo_cliente' => $valorPagoPeloCliente,
-            'pg_venda_valor_troco' => $valorTroco,
-            'pg_venda_forma_troco' => $valorTroco > 0 ? ($formaTroco ?? $opcaoPagamento->opcaopag_troco_padrao ?? FormaTrocoEnum::Dinheiro) : null,
-            'pg_venda_valor_acrescimo' => $valorAcrescimo,
-            'pg_venda_valor_desconto' => $valorDesconto,
-        ]);
+            $valorAcrescimo = 0.0;
+            $valorDesconto = 0.0;
+            $valorTroco = max(0, round($valorPagoPeloCliente - $valorRecebido, 2));
 
-        $venda->venda_valor_acrescimo += $valorAcrescimo;
-        $venda->venda_valor_desconto += $valorDesconto;
-        $venda->venda_valor_pago += $valorRecebido + $valorAcrescimo - $valorDesconto;
-        $venda->venda_valor_total += $valorAcrescimo - $valorDesconto;
-        $venda->venda_valor_troco += $valorTroco;
-        $venda->save();
+            $tipoTaxa = $opcaoPagamento->opcaopag_tipo_taxa;
+            if ($tipoTaxa === 'ACRESCENTAR') {
+                $valorAcrescimo = round($valorRecebido * (float) $opcaoPagamento->opcaopag_valor_percentual_taxa / 100, 2);
+            } elseif ($tipoTaxa === 'DESCONTAR') {
+                $valorDesconto = round($valorRecebido * (float) $opcaoPagamento->opcaopag_valor_percentual_taxa / 100, 2);
+            }
+
+            $pagamento = PagamentosVenda::create($extras + [
+                'pg_venda_venda_id' => $venda->id,
+                'pg_venda_opcaopagamento_id' => $opcaoPagamento->id,
+                'pg_venda_valor_pagamento' => $valorRecebido,
+                'pg_venda_valor_recebido' => $valorRecebido,
+                'pg_venda_valor_pago_pelo_cliente' => $valorPagoPeloCliente,
+                'pg_venda_valor_troco' => $valorTroco,
+                'pg_venda_forma_troco' => $valorTroco > 0 ? ($formaTroco ?? $opcaoPagamento->opcaopag_troco_padrao ?? FormaTrocoEnum::Dinheiro) : null,
+                'pg_venda_valor_acrescimo' => $valorAcrescimo,
+                'pg_venda_valor_desconto' => $valorDesconto,
+            ]);
+
+            $venda->venda_valor_acrescimo += $valorAcrescimo;
+            $venda->venda_valor_desconto += $valorDesconto;
+            $venda->venda_valor_pago += $valorRecebido + $valorAcrescimo - $valorDesconto;
+            $venda->venda_valor_total += $valorAcrescimo - $valorDesconto;
+            $venda->venda_valor_troco += $valorTroco;
+            $venda->save();
+
+            return $pagamento;
+        });
+
+        $this->ajustarListadoDepoisDoCommit($venda);
 
         return $pagamento;
+    }
+
+    /**
+     * Recusa o pagamento que passaria do que a venda ainda deve. O restante é
+     * total − pago; uma cobrança Direto aguardando na maquininha também ocupa
+     * o saldo (o POS vai cobrar exatamente aquele valor). Cobrança Listado
+     * pendente não ocupa: ela é reduzida ao novo saldo depois do commit.
+     *
+     * @throws PagamentoAcimaDoSaldoException
+     */
+    public function garantirQueCabeNoSaldo(Venda $venda, float $valorRecebido): void
+    {
+        $restante = SaldoVenda::restante($venda);
+
+        $direto = round((float) StonePedido::where('stp_venda_id', $venda->id)
+            ->where('stp_modo', StonePedidoModo::Direto->value)
+            ->whereIn('stp_status', StonePedidoStatus::valoresPendentes())
+            ->get()
+            ->sum(fn (StonePedido $stp): float => max(0.0, (float) $stp->stp_valor_solicitado - (float) $stp->stp_valor_pago)), 2);
+
+        $disponivel = max(0.0, round($restante - $direto, 2));
+
+        if ($valorRecebido > $disponivel + SaldoVenda::TOLERANCIA) {
+            $mensagem = $disponivel <= SaldoVenda::TOLERANCIA
+                ? 'A venda não tem saldo a receber'
+                : 'O valor recebido (R$ '.number_format($valorRecebido, 2, ',', '.').') passa do que a venda ainda deve (R$ '.number_format($disponivel, 2, ',', '.').')';
+
+            throw new PagamentoAcimaDoSaldoException($mensagem.($direto > 0 ? ' — há R$ '.number_format($direto, 2, ',', '.').' aguardando na maquininha.' : '.'));
+        }
+    }
+
+    /**
+     * Pagamento manual com ordem Listado aberta: a ordem no POS é reduzida ao
+     * novo saldo (fora da transação — envolve HTTP com a Stone).
+     */
+    private function ajustarListadoDepoisDoCommit(Venda $venda): void
+    {
+        $temListadoAberto = StonePedido::where('stp_venda_id', $venda->id)
+            ->where('stp_modo', StonePedidoModo::Listado->value)
+            ->whereIn('stp_status', StonePedidoStatus::valoresPendentes())
+            ->exists();
+
+        if ($temListadoAberto) {
+            DB::afterCommit(fn () => app(StoneRecebimentoService::class)->ajustarCobrancasListadoAoSaldo($venda));
+        }
     }
 
     /**
@@ -114,7 +182,8 @@ class LancamentoPagamentosVendaService
                 }
 
                 // A carteira de influenciador nunca entra por pedido: exige o código no PDV.
-                if ($opcao->ehCarteiraInfluenciador()) {
+                // O haver também não: o débito no saldo do cliente é feito só no PDV.
+                if ($opcao->ehCarteiraInfluenciador() || $opcao->ehHaverCliente()) {
                     continue;
                 }
 

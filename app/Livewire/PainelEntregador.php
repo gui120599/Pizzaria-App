@@ -3,6 +3,7 @@
 namespace App\Livewire;
 
 use App\Enums\StonePedidoModo;
+use App\Enums\StonePedidoOrigem;
 use App\Enums\StonePedidoStatus;
 use App\Exceptions\StoneConnectException;
 use App\Exceptions\StoneResultadoDesconhecidoException;
@@ -247,6 +248,20 @@ class PainelEntregador extends Component
                 ->where('item_pedido_status', 'INSERIDO')
                 ->with('produto.categoria'),
         ]);
+    }
+
+    /**
+     * O que o entregador ainda tem a receber: total − formas já pagas no pedido −
+     * o que já passou na maquininha (relações carregadas em comItens()).
+     */
+    public function valorACobrar(Pedido $pedido): float
+    {
+        $pagoNoPedido = $pedido->pagamentosCombinados->where('pg_pedido_pago', true)->sum(fn ($pagamento): float => (float) $pagamento->pg_pedido_valor);
+        $pagoNaMaquininha = $pedido->stonePedidos
+            ->filter(fn (StonePedido $stp): bool => $stp->stp_origem === StonePedidoOrigem::Pedido)
+            ->sum(fn (StonePedido $stp): float => (float) $stp->stp_valor_pago);
+
+        return max(0.0, round((float) $pedido->pedido_valor_total - $pagoNoPedido - $pagoNaMaquininha, 2));
     }
 
     public function render()

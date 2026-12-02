@@ -29,6 +29,7 @@ class OpcoesPagamento extends Model
         'opcaopag_stone_integrada',
         'opcaopag_pix_cnpj',
         'opcaopag_carteira_influenciador',
+        'opcaopag_haver_cliente',
         'opcaopag_troco_padrao',
         'opcaopag_confirmavel_no_pedido',
         'opcaopag_tarifa_percentual',
@@ -45,6 +46,7 @@ class OpcoesPagamento extends Model
         'opcaopag_stone_integrada' => 'boolean',
         'opcaopag_pix_cnpj' => 'boolean',
         'opcaopag_carteira_influenciador' => 'boolean',
+        'opcaopag_haver_cliente' => 'boolean',
         'opcaopag_troco_padrao' => FormaTrocoEnum::class,
         'opcaopag_confirmavel_no_pedido' => 'boolean',
         'opcaopag_tarifa_percentual' => 'decimal:2',
@@ -110,10 +112,42 @@ class OpcoesPagamento extends Model
         return (bool) $this->opcaopag_carteira_influenciador;
     }
 
-    /** Formas que o pedido, o cardápio e o PDV legado podem oferecer (a carteira só vale no PDV). */
+    /** "Em haver": consome o crédito pré-pago do cliente (HaverClienteService); só o PDV aceita. */
+    public function ehHaverCliente(): bool
+    {
+        return (bool) $this->opcaopag_haver_cliente;
+    }
+
+    /**
+     * A forma "Em haver" (tPag 05, crédito loja). Normalmente criada pelo
+     * HaverClienteSeeder no deploy; cria aqui se ainda não existir.
+     */
+    public static function formaHaver(): self
+    {
+        return self::where('opcaopag_haver_cliente', true)->first() ?? self::create([
+            'opcaopag_nome' => 'Em haver',
+            'opcaopag_aparece_cardapio' => false,
+            'opcaopag_tipo_taxa' => 'N/A',
+            'opcaopag_desc_nfe' => 'storeCredict',
+            'opcaopag_envio_automatico_nfe' => false,
+            'opcaopag_valor_percentual_taxa' => 0,
+            'opcaopag_requer_bandeira' => false,
+            'opcaopag_requer_autorizacao' => false,
+            'opcaopag_stone_integrada' => false,
+            'opcaopag_pix_cnpj' => false,
+            'opcaopag_confirmavel_no_pedido' => false,
+            'opcaopag_carteira_influenciador' => false,
+            'opcaopag_haver_cliente' => true,
+        ]);
+    }
+
+    /**
+     * Formas que o pedido, o cardápio e o PDV legado podem oferecer: a carteira
+     * de influenciador e o "Em haver" só valem no PDV (exigem código/cliente).
+     */
     public function scopeSemCarteira($query)
     {
-        return $query->where('opcaopag_carteira_influenciador', false);
+        return $query->where('opcaopag_carteira_influenciador', false)->where('opcaopag_haver_cliente', false);
     }
 
     /**
