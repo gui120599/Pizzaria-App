@@ -55,6 +55,7 @@ return array(
     'App\\Console\\Commands\\ProdutosRetomarPausas' => $baseDir . '/app/Console/Commands/ProdutosRetomarPausas.php',
     'App\\Console\\Commands\\ReconciliarPromocoesRelampago' => $baseDir . '/app/Console/Commands/ReconciliarPromocoesRelampago.php',
     'App\\Console\\Commands\\ReenviarFalhasPush' => $baseDir . '/app/Console/Commands/ReenviarFalhasPush.php',
+    'App\\Console\\Commands\\RepararEnderecosDuplicadosClientes' => $baseDir . '/app/Console/Commands/RepararEnderecosDuplicadosClientes.php',
     'App\\Console\\Commands\\ResetarPromocoesRecorrentes' => $baseDir . '/app/Console/Commands/ResetarPromocoesRecorrentes.php',
     'App\\Console\\Commands\\SefazBuscarNfePorChave' => $baseDir . '/app/Console/Commands/SefazBuscarNfePorChave.php',
     'App\\Console\\Commands\\SefazImportarNovasNotas' => $baseDir . '/app/Console/Commands/SefazImportarNovasNotas.php',

@@ -1,4 +1,30 @@
-<div class="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-white/10 p-4 space-y-3">
+{{-- Espelha os campos no clienteData da página pai a cada digitação, só no
+     navegador (sem requisição). O evento pedido-cliente-atualizado só chega
+     depois da resposta deste componente: editar o endereço e clicar direto em
+     "Salvar" mandava o save() da página com o endereço antigo. --}}
+<div class="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-white/10 p-4 space-y-3"
+    x-data="{
+        campos: @js(\App\Livewire\ClientePicker::CAMPOS_DO_PEDIDO),
+        ultimo: null,
+        espelharNoPai(dados) {
+            const json = JSON.stringify(dados);
+            const mudou = this.ultimo !== null && json !== this.ultimo;
+            this.ultimo = json;
+
+            if (! mudou) {
+                return;
+            }
+
+            let pai = null;
+            try { pai = this.$wire.$parent; } catch (e) { return; }
+
+            const atual = pai?.$get('clienteData', false);
+            if (atual !== undefined && atual !== null) {
+                pai.$set('clienteData', { ...atual, ...dados }, false);
+            }
+        },
+    }"
+    x-effect="espelharNoPai(Object.fromEntries(campos.map((campo) => [campo, $wire[campo]])))">
     <div class="flex items-center justify-between">
         <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-200">Cliente</h3>
         <button type="button" wire:click="$set('buscaModalAberta', true)"

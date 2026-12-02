@@ -1053,6 +1053,7 @@ class ComposerStaticInit5ab1db59f69ab376e1219686675b6f06
         'App\\Console\\Commands\\ProdutosRetomarPausas' => __DIR__ . '/../..' . '/app/Console/Commands/ProdutosRetomarPausas.php',
         'App\\Console\\Commands\\ReconciliarPromocoesRelampago' => __DIR__ . '/../..' . '/app/Console/Commands/ReconciliarPromocoesRelampago.php',
         'App\\Console\\Commands\\ReenviarFalhasPush' => __DIR__ . '/../..' . '/app/Console/Commands/ReenviarFalhasPush.php',
+        'App\\Console\\Commands\\RepararEnderecosDuplicadosClientes' => __DIR__ . '/../..' . '/app/Console/Commands/RepararEnderecosDuplicadosClientes.php',
         'App\\Console\\Commands\\ResetarPromocoesRecorrentes' => __DIR__ . '/../..' . '/app/Console/Commands/ResetarPromocoesRecorrentes.php',
         'App\\Console\\Commands\\SefazBuscarNfePorChave' => __DIR__ . '/../..' . '/app/Console/Commands/SefazBuscarNfePorChave.php',
         'App\\Console\\Commands\\SefazImportarNovasNotas' => __DIR__ . '/../..' . '/app/Console/Commands/SefazImportarNovasNotas.php',
