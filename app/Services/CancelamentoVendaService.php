@@ -57,6 +57,10 @@ class CancelamentoVendaService
             return 'Pagamento recebido pela Stone: o estorno é feito na maquininha.';
         }
 
+        if ($motivo = app(HaverClienteService::class)->motivoBloqueioCancelamento($venda)) {
+            return $motivo;
+        }
+
         return null;
     }
 
@@ -78,7 +82,9 @@ class CancelamentoVendaService
             // Venda cancelada: o que foi pago com carteira de influenciador volta ao saldo.
             app(ConsumoCarteiraService::class)->estornarDaVenda($venda);
 
-            return $this->finalizacao->cancelar($venda, $motivo->value, $usuarioId);
+            // O haver é devolvido em FinalizacaoVendaService::cancelar(). Sem exigir saldo:
+            // o bloqueio já foi checado antes, e o estorno na maquininha não pode falhar.
+            return $this->finalizacao->cancelar($venda, $motivo->value, $usuarioId, exigirSaldoHaver: false);
         });
     }
 

@@ -52,6 +52,14 @@ return [
         // O POS da Stone lista no máximo 30 pedidos abertos por maquininha — o
         // envio recusa quando a maquininha já está no limite.
         'limite_pedidos_abertos' => (int) env('STONE_CONNECT_LIMITE_PEDIDOS_ABERTOS', 30),
+        // CNPJ da Stone Instituição de Pagamento S.A. — vai na NFC-e (grupo card, tag
+        // CNPJ) dos pagamentos recebidos na maquininha integrada (tpIntegra=1).
+        // Sem ele, o Pix integrado é rejeitado pela SEFAZ (392).
+        'cnpj_credenciadora' => env('STONE_CNPJ_CREDENCIADORA', '16501555000157'),
+        // Pedido Listado: o POS sugere sempre o valor TOTAL da ordem. Depois de um
+        // pagamento parcial, fecha a ordem pelo que entrou e reenvia outra só com o
+        // saldo (StoneRecebimentoService::ajustarCobrancasListadoAoSaldo).
+        'listado_renovar_saldo' => (bool) env('STONE_LISTADO_RENOVAR_SALDO', true),
         // HTTP Basic Auth da URL de webhook configurada na Dashboard do Pagar.me
         'webhook_user' => env('STONE_WEBHOOK_USER'),
         'webhook_password' => env('STONE_WEBHOOK_PASSWORD'),

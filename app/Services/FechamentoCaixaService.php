@@ -43,6 +43,8 @@ class FechamentoCaixaService
             ->leftJoin('opcoes_pagamentos', 'opcoes_pagamentos.id', '=', 'pagamentos_vendas.pg_venda_opcaopagamento_id')
             ->where('vendas.venda_sessao_caixa_id', $sessao->id)
             ->where('vendas.venda_status', 'FINALIZADA')
+            // Consumo de EM HAVER não entra no caixa (o dinheiro entrou quando o crédito foi gerado).
+            ->where(fn ($query) => $query->whereNull('opcoes_pagamentos.opcaopag_haver_cliente')->orWhere('opcoes_pagamentos.opcaopag_haver_cliente', false))
             ->selectRaw('opcoes_pagamentos.opcaopag_desc_nfe as categoria_nfe, opcoes_pagamentos.opcaopag_pix_cnpj as pix_cnpj, SUM(pagamentos_vendas.pg_venda_valor_pagamento + pagamentos_vendas.pg_venda_valor_troco) as total')
             ->groupBy('categoria_nfe', 'pix_cnpj')
             ->get();
@@ -183,6 +185,7 @@ class FechamentoCaixaService
             ->join('opcoes_pagamentos', 'opcoes_pagamentos.id', '=', 'pagamentos_vendas.pg_venda_opcaopagamento_id')
             ->where('vendas.venda_sessao_caixa_id', $sessao->id)
             ->where('vendas.venda_status', 'FINALIZADA')
+            ->where('opcoes_pagamentos.opcaopag_haver_cliente', false)
             ->selectRaw(
                 'opcoes_pagamentos.id as opcaopagamento_id, '.
                 'opcoes_pagamentos.opcaopag_nome as nome, '.

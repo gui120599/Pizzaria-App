@@ -116,6 +116,8 @@ class PermissionSeeder extends Seeder
             'view_any:resgate_carteira', 'create:resgate_carteira', 'ajustar:carteira_influenciador',
             // Relatório do programa de influenciadores (página + widget do Shield).
             'view:relatorio_influenciadores', 'view:relatorio_influenciadores_widget',
+            // EM HAVER (crédito pré-pago do cliente).
+            'lancar:haver_cliente', 'ajustar:haver_cliente', 'estornar:haver_cliente', 'view_any:cliente_haver_movimento',
         ],
         'Cozinha' => ['view_any:ficha_tecnica', 'view:ficha_tecnica', 'produzir:producao_item'],
         'Expedicao' => ['view_any:ficha_tecnica', 'view:ficha_tecnica', 'produzir:producao_item', 'despachar:producao_item', 'refazer:producao_item'],
@@ -131,7 +133,7 @@ class PermissionSeeder extends Seeder
         ],
         'Caixa' => [
             'abrir:sessao_caixa', 'fechar:sessao_caixa', 'sangrar:sessao_caixa', 'view:sessao_mesa',
-            'operar:venda', 'cancel:venda', 'emitir:nfe',
+            'operar:venda', 'cancel:venda', 'emitir:nfe', 'lancar:haver_cliente',
         ],
         'Entregador' => [
             'deliver:pedido',

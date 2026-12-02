@@ -390,6 +390,15 @@
                                 Deve R$ {{ number_format($this->saldoDevedorDoCliente, 2, ',', '.') }} · ver pedidos
                             </button>
                         @endif
+                        @php $haverCard = $this->haverDoCliente; @endphp
+                        <div class="flex flex-wrap items-center gap-x-2 text-xs">
+                            @if (($haverCard['saldo'] ?? 0) > 0)
+                                <span class="font-medium text-success-700 dark:text-success-400">Em haver R$ {{ number_format($haverCard['saldo'], 2, ',', '.') }}</span>
+                            @endif
+                            @can('lancar:haver_cliente')
+                                <button wire:click="abrirModalAdiantamentoHaver" type="button" class="text-primary-700 dark:text-primary-400 hover:underline">+ Adiantamento em haver</button>
+                            @endcan
+                        </div>
                     </div>
                     <div class="flex gap-2 shrink-0">
                         <button wire:click="abrirModalCliente" type="button" class="text-xs text-primary-700 dark:text-primary-400 hover:underline">Trocar</button>
@@ -477,19 +486,45 @@
                     <span>Troco</span>
                     <span>R$ {{ number_format((float) $this->venda?->venda_valor_troco, 2, ',', '.') }}</span>
                 </div>
+                @if ($this->valorAguardandoMaquininha > 0)
+                    <div class="flex items-center justify-between text-xs text-amber-700 dark:text-amber-400">
+                        <span>Aguardando na maquininha</span>
+                        <span>R$ {{ number_format($this->valorAguardandoMaquininha, 2, ',', '.') }}</span>
+                    </div>
+                @endif
+                @if ($this->venda)
+                    <div class="flex items-center justify-between text-sm font-semibold text-gray-700 dark:text-gray-200">
+                        <span>Restante a receber</span>
+                        <span>R$ {{ number_format($this->valorRestante, 2, ',', '.') }}</span>
+                    </div>
+                @endif
             </div>
+
+            @if ($this->excedenteVenda > 0)
+                <div class="space-y-2 rounded-xl border border-danger-200 bg-danger-50 px-4 py-3 text-sm text-danger-800 dark:border-danger-500/30 dark:bg-danger-500/10 dark:text-danger-300">
+                    <p class="font-semibold">Recebido R$ {{ number_format($this->excedenteVenda, 2, ',', '.') }} a mais que o total.</p>
+                    <p class="text-xs">Antes de finalizar, dê destino ao excedente: gere crédito em haver para o cliente ou estorne o valor na maquininha (o estorno volta sozinho para o sistema).</p>
+                    @can('lancar:haver_cliente')
+                        <button wire:click="abrirModalGerarHaver" type="button" class="rounded-lg bg-danger-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-danger-700">Gerar haver para o cliente</button>
+                    @endcan
+                </div>
+            @endif
 
             <div class="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-white/10 overflow-hidden">
                 <div class="px-4 py-3 border-b border-gray-100 dark:border-white/10 flex items-center justify-between">
                     <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-200">Pagamentos</h3>
                     <div class="flex items-center gap-3">
-                        @if ($this->temFormaStone && $this->maquininhasStone->isNotEmpty() && $this->valorRestante > 0)
+                        @if ($this->temFormaStone && $this->maquininhasStone->isNotEmpty() && $this->valorDevidoStone > 0)
                             <button wire:click="abrirModalStoneTotal" type="button" class="text-xs font-semibold text-primary-700 dark:text-primary-400 hover:underline">Lançar total na maquininha</button>
                         @endif
                         <button wire:click="abrirModalDividirConta" type="button" class="text-xs font-semibold text-gray-500 dark:text-gray-400 hover:underline">Dividir conta</button>
                         <button wire:click="abrirModalPagamento" type="button" class="text-xs font-semibold text-primary-700 dark:text-primary-400 hover:underline">Adicionar</button>
                     </div>
                 </div>
+                @if ($this->cobrancasStoneAbertas->isNotEmpty())
+                    {{-- Pagamento na maquininha chega pelo webhook: recarrega pagamentos e saldo sozinho. --}}
+                    <div wire:poll.5s class="hidden"></div>
+                @endif
                 @foreach ($this->cobrancasStoneAbertas as $cobrancaAberta)
                     @php $pagoNaCobranca = (float) $cobrancaAberta->stp_valor_pago; @endphp
                     <div wire:key="cobranca-stone-{{ $cobrancaAberta->id }}" class="flex items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
@@ -781,7 +816,8 @@
 
                     <p class="text-xs text-gray-500 dark:text-gray-400">
                         O pedido vai para a lista do POS com o valor restante
-                        (<strong class="text-gray-700 dark:text-gray-200">R$ {{ number_format($this->valorRestante, 2, ',', '.') }}</strong>).
+                        (<strong class="text-gray-700 dark:text-gray-200">R$ {{ number_format($this->valorDevidoStone, 2, ',', '.') }}</strong>{{ $this->valorAguardandoMaquininha > 0 ? ', descontado o que já aguarda na maquininha' : '' }}).
+                        Se a mesa pagar em partes, a cada pagamento a maquininha recebe um novo pedido só com o que falta.
                         A forma (crédito, débito ou PIX) é escolhida na maquininha.
                     </p>
 
@@ -881,7 +917,8 @@
             $escolhaModo = $this->escolhaModoRecebimentoVisivel;
             $ehStone = $escolhaModo && $modoRecebimento === 'stone';
             $ehCarteira = (bool) $opcaoSelecionada?->opcaopag_carteira_influenciador;
-            $semTroco = $ehStone || $ehCarteira;
+            $ehHaver = (bool) $opcaoSelecionada?->opcaopag_haver_cliente;
+            $semTroco = $ehStone || $ehCarteira || $ehHaver;
         @endphp
         <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" wire:click.self="fecharModalPagamento">
             <div class="bg-white dark:bg-gray-800 rounded-xl shadow-xl w-full max-w-md max-h-[85vh] overflow-y-auto">
@@ -968,6 +1005,19 @@
                         </div>
                     @endif
 
+                    @if ($ehHaver)
+                        @php $haverInfo = $this->haverDoCliente; @endphp
+                        @if ($haverInfo === null)
+                            <p class="text-xs bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 text-amber-800 dark:text-amber-300 rounded-lg p-2">Vincule o cliente à venda para pagar com o saldo em haver dele.</p>
+                        @else
+                            <div class="text-xs bg-green-50 dark:bg-green-500/10 border border-green-200 dark:border-green-500/20 text-green-800 dark:text-green-300 rounded-lg p-2 space-y-0.5">
+                                <p><strong>{{ $this->venda->cliente?->cliente_nome }}</strong></p>
+                                <p>Saldo em haver: R$ {{ number_format($haverInfo['saldo'], 2, ',', '.') }}</p>
+                                <p>Máximo neste pagamento: R$ {{ number_format($haverInfo['limite'], 2, ',', '.') }}</p>
+                            </div>
+                        @endif
+                    @endif
+
                     @if ($ehStone)
                         <div>
                             <label class="text-xs font-medium text-gray-500 dark:text-gray-400">Maquininha Stone</label>
@@ -1021,7 +1071,7 @@
 
                     <div
                         class="grid grid-cols-2 gap-3"
-                        wire:key="pg-valores-{{ $codigoCarteiraId ?? 'x' }}"
+                        wire:key="pg-valores-{{ $codigoCarteiraId ?? 'x' }}-{{ $ehHaver ? 'h' : 'n' }}"
                         x-data="{
                             recebido: @js(number_format($this->valorPagamento, 2, ',', '.')),
                             pagoCliente: @js($this->valorPagoPeloCliente > 0 ? number_format($this->valorPagoPeloCliente, 2, ',', '.') : ''),
@@ -1130,6 +1180,9 @@
                             {{ $dividirContaQtdPessoas }}x de aproximadamente R$ {{ number_format($this->valorRestante / max(1, $dividirContaQtdPessoas), 2, ',', '.') }}
                         </p>
                     @endif
+                    @error('dividirConta')
+                        <p class="text-sm text-danger-600 dark:text-danger-400">{{ $message }}</p>
+                    @enderror
                     <button wire:click="dividirConta($wire.dividirContaQtdPessoas, $wire.dividirContaOpcaoPagamentoId)" type="button" class="w-full py-2 rounded-lg text-sm font-semibold bg-primary-600 text-white hover:bg-primary-700">
                         Confirmar divisão
                     </button>
@@ -1139,16 +1192,66 @@
     @endif
 
     {{-- Modal Registrar recebimento (aba Pendentes) --}}
+    @if ($modalGerarHaverAberto)
+        <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" wire:click.self="fecharModalGerarHaver">
+            <div class="bg-white dark:bg-gray-800 rounded-xl shadow-xl w-full max-w-sm">
+                <div class="px-4 py-3 border-b border-gray-100 dark:border-white/10 flex items-center justify-between">
+                    <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-200">Gerar haver com o excedente</h3>
+                    <button wire:click="fecharModalGerarHaver" type="button" class="text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300">
+                        <x-filament::icon icon="heroicon-o-x-mark" class="h-5 w-5" />
+                    </button>
+                </div>
+                <div class="p-4 space-y-3">
+                    @if ($this->venda?->cliente)
+                        <p class="text-xs text-gray-500 dark:text-gray-400">
+                            O crédito fica com <strong>{{ $this->venda->cliente->cliente_nome }}</strong>. Se for outra pessoa, troque o cliente da venda antes.
+                        </p>
+                    @else
+                        <p class="text-xs bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 text-amber-800 dark:text-amber-300 rounded-lg p-2">
+                            Vincule à venda o cliente que pagou a mais (card Cliente › Selecionar cliente).
+                        </p>
+                    @endif
+                    <div>
+                        <label class="text-xs font-medium text-gray-500 dark:text-gray-400">Valor (R$) — excedente R$ {{ number_format($this->excedenteVenda, 2, ',', '.') }}</label>
+                        <input
+                            type="text"
+                            inputmode="decimal"
+                            value="{{ number_format($valorGerarHaver, 2, ',', '.') }}"
+                            x-on:input="$el.value = Currency.masking($el.value, {locales:'pt-BR'})"
+                            x-on:blur="$wire.set('valorGerarHaver', Currency.unmaskedValue)"
+                            class="w-full text-sm border border-gray-300 dark:border-white/10 dark:bg-gray-900 dark:text-gray-100 rounded-lg px-3 py-2 mt-1 text-right focus:outline-none focus:ring-2 focus:ring-primary-500"
+                        />
+                    </div>
+                    <div>
+                        <label class="text-xs font-medium text-gray-500 dark:text-gray-400">Observação (opcional)</label>
+                        <input wire:model="observacaoGerarHaver" type="text" maxlength="255" class="w-full text-sm border border-gray-300 dark:border-white/10 dark:bg-gray-900 dark:text-gray-100 rounded-lg px-3 py-2 mt-1 focus:outline-none focus:ring-2 focus:ring-primary-500" />
+                    </div>
+                    @error('gerarHaver')
+                        <p class="text-xs text-red-600 dark:text-red-400">{{ $message }}</p>
+                    @enderror
+                    <button wire:click="confirmarGerarHaver" type="button" @disabled(! $this->venda?->cliente) class="w-full py-2 rounded-lg text-sm font-semibold bg-primary-600 text-white hover:bg-primary-700 disabled:opacity-50">
+                        Gerar crédito em haver
+                    </button>
+                </div>
+            </div>
+        </div>
+    @endif
+
     @if ($modalRecebimentoAberto)
         <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" wire:click.self="fecharModalRecebimento">
             <div class="bg-white dark:bg-gray-800 rounded-xl shadow-xl w-full max-w-sm">
                 <div class="px-4 py-3 border-b border-gray-100 dark:border-white/10 flex items-center justify-between">
-                    <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-200">Registrar recebimento</h3>
+                    <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-200">{{ $recebimentoEhAdiantamentoHaver ? 'Adiantamento em haver' : 'Registrar recebimento' }}</h3>
                     <button wire:click="fecharModalRecebimento" type="button" class="text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300">
                         <x-filament::icon icon="heroicon-o-x-mark" class="h-5 w-5" />
                     </button>
                 </div>
                 <div class="p-4 space-y-3">
+                    @if ($recebimentoEhAdiantamentoHaver)
+                        <p class="text-xs text-gray-500 dark:text-gray-400">
+                            O valor entra no caixa agora e fica como crédito de <strong>{{ $this->venda?->cliente?->cliente_nome }}</strong> para usar em compras futuras (forma "Em haver").
+                        </p>
+                    @endif
                     @if ($this->pagamentosDoLancamentoEmRecebimento->isNotEmpty())
                         <div class="border border-gray-100 dark:border-white/10 rounded-lg divide-y divide-gray-100 dark:divide-white/10">
                             <p class="px-3 py-1.5 text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide">Pagamentos já registrados</p>
@@ -1187,6 +1290,7 @@
                         <select wire:model.live="formaRecebimento" class="w-full text-sm border border-gray-300 dark:border-white/10 dark:bg-gray-900 dark:text-gray-100 rounded-lg px-3 py-2 mt-1 focus:outline-none focus:ring-2 focus:ring-primary-500">
                             <option value="">Selecione...</option>
                             @foreach (\App\Enums\FormaPagamento::cases() as $forma)
+                                @continue($recebimentoEhAdiantamentoHaver && ! $forma->entraNoCaixa())
                                 <option value="{{ $forma->value }}">{{ $forma === \App\Enums\FormaPagamento::Pix ? 'Pix (maquininha)' : $forma->getLabel() }}</option>
                             @endforeach
                         </select>
@@ -1232,7 +1336,7 @@
                     </div>
 
                     <button wire:click="confirmarRecebimento" type="button" class="w-full py-2 rounded-lg text-sm font-semibold bg-primary-600 text-white hover:bg-primary-700">
-                        Confirmar recebimento
+                        {{ $recebimentoEhAdiantamentoHaver ? 'Confirmar adiantamento' : 'Confirmar recebimento' }}
                     </button>
                 </div>
             </div>

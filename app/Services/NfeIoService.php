@@ -2,14 +2,17 @@
 
 namespace App\Services;
 
+use App\Enums\OperadoraMaquininha;
 use App\Exceptions\NfeIoException;
 use App\Models\Empresa;
 use App\Models\ItensVenda;
 use App\Models\NfEmissao;
+use App\Models\PagamentosVenda;
 use App\Models\Venda;
 use App\Services\Nfe\CompradorNfceService;
 use App\Services\Nfe\NfNumeracaoService;
 use App\Support\RateioCentavos;
+use App\Support\SaldoVenda;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 
@@ -76,6 +79,7 @@ class NfeIoService
             'itensVenda.adicionaisItemVenda.adicional',
             'pagamentos.opcaoPagamento',
             'pagamentos.cartao',
+            'pagamentos.maquininha',
         ]);
 
         if (! $venda->temItemFiscal()) {
@@ -190,6 +194,7 @@ class NfeIoService
             'itensVenda.adicionaisItemVenda.adicional',
             'pagamentos.opcaoPagamento',
             'pagamentos.cartao',
+            'pagamentos.maquininha',
         ]);
 
         $emissao = $venda->nfEmissaoAtual;
@@ -239,12 +244,7 @@ class NfeIoService
                 $pagamentoDetalhe[] = [
                     'method' => $pagamento->opcaoPagamento->opcaopag_desc_nfe,
                     'amount' => $pagamento->pg_venda_valor_pago_pelo_cliente,
-                    'card' => [
-                        'federalTaxNumber' => $pagamento->cartao->cartao_cnpj_credenciadora ?? null,
-                        'flag' => $pagamento->cartao->cartao_bandeira ?? null,
-                        'authorization' => $pagamento->pg_venda_numero_autorizacao_cartao ?? null,
-                        'integrationPaymentType' => $pagamento->pg_venda_tipo_integracao ?? null,
-                    ],
+                    'card' => $this->montarDadosCartao($pagamento),
                 ];
             } else {
                 $pagamentoDetalhe[] = [
@@ -262,10 +262,52 @@ class NfeIoService
             ];
         }
 
+        // O que foi pago a mais e virou crédito EM HAVER sai como troco: na nota,
+        // Σ pagamentos − troco precisa bater com o total.
         return [[
             'paymentDetail' => $pagamentoDetalhe,
-            'payback' => $venda->pagamentos->sum('pg_venda_valor_troco'),
+            'payback' => round((float) $venda->pagamentos->sum('pg_venda_valor_troco') + SaldoVenda::haverGerado($venda), 2),
         ]];
+    }
+
+    /**
+     * Grupo "card" do pagamento (cartão ou Pix). Integrado (tpIntegra=1) a SEFAZ
+     * exige CNPJ da credenciadora, bandeira e autorização, inclusive no Pix —
+     * sem eles, rejeição 392. Na maquininha Stone a credenciadora é a Stone; o
+     * Pix não tem bandeira e vai como "Outros". Se ainda faltar CNPJ ou
+     * autorização, a nota sai como não integrado (tpIntegra=2), que dispensa os dois.
+     *
+     * @return array{federalTaxNumber: ?string, flag: ?string, authorization: ?string, integrationPaymentType: ?string}
+     */
+    private function montarDadosCartao(PagamentosVenda $pagamento): array
+    {
+        $integrado = $pagamento->pg_venda_tipo_integracao === 'integrated';
+        $ehPix = $pagamento->opcaoPagamento?->opcaopag_desc_nfe === 'InstantPayment';
+        $autorizacao = filled($pagamento->pg_venda_numero_autorizacao_cartao) ? (string) $pagamento->pg_venda_numero_autorizacao_cartao : null;
+
+        $cnpj = $pagamento->cartao->cartao_cnpj_credenciadora ?? null;
+        // Valor gravado (nome da NFe.io: Mastercard, AmericanExpress, Other…), não o
+        // rótulo do accessor (MasterCard, American Express, Outros).
+        $bandeira = $pagamento->cartao?->getRawOriginal('cartao_bandeira') ?: null;
+
+        if ($integrado && $pagamento->maquininha?->operadora === OperadoraMaquininha::Stone && (blank($cnpj) || $ehPix)) {
+            $cnpj = config('services.stone.cnpj_credenciadora');
+        }
+
+        if ($integrado && $ehPix && blank($bandeira)) {
+            $bandeira = 'Other';
+        }
+
+        if ($integrado && (blank($cnpj) || blank($autorizacao) || blank($bandeira))) {
+            $integrado = false;
+        }
+
+        return [
+            'federalTaxNumber' => filled($cnpj) ? (string) $cnpj : null,
+            'flag' => $bandeira,
+            'authorization' => $autorizacao,
+            'integrationPaymentType' => $integrado ? 'integrated' : ($pagamento->pg_venda_tipo_integracao === null ? null : 'notIntegrated'),
+        ];
     }
 
     /** Só vai identificado com cadastro completo; senão a nota sai sem comprador (ver CompradorNfceService). */

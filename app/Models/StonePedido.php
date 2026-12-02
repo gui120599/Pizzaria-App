@@ -38,6 +38,7 @@ class StonePedido extends Model
         'stp_origem',
         'stp_erro',
         'stp_fechado_em',
+        'stp_substitui_id',
     ];
 
     protected function casts(): array
@@ -50,6 +51,12 @@ class StonePedido extends Model
             'stp_origem' => StonePedidoOrigem::class,
             'stp_fechado_em' => 'datetime',
         ];
+    }
+
+    /** Ordem Listado que esta substituiu ao ser reenviada pelo saldo (ver ajustarCobrancasListadoAoSaldo). */
+    public function substituiu(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'stp_substitui_id');
     }
 
     public function venda(): BelongsTo

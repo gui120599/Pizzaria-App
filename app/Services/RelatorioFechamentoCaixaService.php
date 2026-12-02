@@ -236,6 +236,10 @@ class RelatorioFechamentoCaixaService
                 'cartao' => fn ($query) => $query->withTrashed(),
             ])
             ->whereIn('pg_venda_venda_id', (clone $vendasQuery)->select('vendas.id'))
+            // Consumo de EM HAVER não é dinheiro entrando: a receita foi reconhecida
+            // quando o cliente pagou a mais/adiantou (regime de caixa). Fica fora do
+            // fluxo, da conferência e da contabilização.
+            ->whereDoesntHave('opcaoPagamento', fn ($query) => $query->withTrashed()->where('opcaopag_haver_cliente', true))
             ->orderBy('id')
             ->get()
             ->map(function (PagamentosVenda $pagamento) use ($vendas, $taxas, $maquininhas): array {

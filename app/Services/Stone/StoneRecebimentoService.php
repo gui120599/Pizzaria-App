@@ -9,6 +9,7 @@ use App\Enums\StonePedidoStatus;
 use App\Exceptions\NfeIoException;
 use App\Exceptions\StoneConnectException;
 use App\Exceptions\StoneResultadoDesconhecidoException;
+use App\Jobs\AjustarCobrancaListadoJob;
 use App\Models\ItensPedido;
 use App\Models\Maquininha;
 use App\Models\MovimentacoesSessaoCaixa;
@@ -21,9 +22,11 @@ use App\Models\StonePedido;
 use App\Models\StoneWebhook;
 use App\Models\Venda;
 use App\Services\CancelamentoVendaService;
+use App\Services\HaverClienteService;
 use App\Services\MovimentacaoCaixaService;
 use App\Services\VendaService;
 use App\Support\ContaMesa;
+use App\Support\SaldoVenda;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Collection;
@@ -420,7 +423,7 @@ class StoneRecebimentoService
      * então fala com a Stone: nenhum HTTP dentro de transação, e uma segunda
      * tentativa já enxerga a linha pendente.
      */
-    private function enviar(Pedido|SessaoMesa|Venda $alvo, ?OpcoesPagamento $opcao, Maquininha $maquininha, ?float $valor, StonePedidoModo $modo, ?StonePedido $herdaDe = null): StonePedido
+    private function enviar(Pedido|SessaoMesa|Venda $alvo, ?OpcoesPagamento $opcao, Maquininha $maquininha, ?float $valor, StonePedidoModo $modo, ?StonePedido $herdaDe = null, ?StonePedido $substitui = null): StonePedido
     {
         $modoEfetivo = $this->validarFormaEMaquininha($opcao, $maquininha, $modo);
 
@@ -430,7 +433,7 @@ class StoneRecebimentoService
             ]);
         }
 
-        $stonePedido = DB::transaction(function () use ($alvo, $opcao, $maquininha, $valor, $modoEfetivo, $herdaDe): StonePedido {
+        $stonePedido = DB::transaction(function () use ($alvo, $opcao, $maquininha, $valor, $modoEfetivo, $herdaDe, $substitui): StonePedido {
             $maquininhaTravada = $this->travarMaquininha($maquininha);
             $alvoTravado = $this->travarAlvo($alvo);
 
@@ -439,7 +442,7 @@ class StoneRecebimentoService
                 throw new StoneConnectException($elegibilidade['motivo']);
             }
 
-            return $this->criarRegistroPendente($alvoTravado, $opcao, $maquininhaTravada, $valor, $modoEfetivo, $herdaDe);
+            return $this->criarRegistroPendente($alvoTravado, $opcao, $maquininhaTravada, $valor, $modoEfetivo, $herdaDe, $substitui);
         });
 
         return $this->enviarParaStone($stonePedido);
@@ -500,7 +503,7 @@ class StoneRecebimentoService
      * único de stp_chave_pendente é a última barreira contra duas cobranças
      * Direto no mesmo alvo.
      */
-    private function criarRegistroPendente(Pedido|SessaoMesa|Venda $alvo, ?OpcoesPagamento $opcao, Maquininha $maquininha, ?float $valor, StonePedidoModo $modo, ?StonePedido $herdaDe = null): StonePedido
+    private function criarRegistroPendente(Pedido|SessaoMesa|Venda $alvo, ?OpcoesPagamento $opcao, Maquininha $maquininha, ?float $valor, StonePedidoModo $modo, ?StonePedido $herdaDe = null, ?StonePedido $substitui = null): StonePedido
     {
         $devido = $this->valorDevido($alvo);
         $valorCobrado = $valor === null ? $devido : round($valor, 2);
@@ -528,13 +531,14 @@ class StoneRecebimentoService
                 // Restante de uma venda que a própria cobrança da mesa/pedido criou: segue com a
                 // origem dela para a venda finalizar sozinha quando o saldo for pago.
                 'stp_origem' => $herdaDe ? $herdaDe->stp_origem : $this->origemDoAlvo($alvo),
-                'stp_usuario_id' => Auth::id(),
+                'stp_usuario_id' => Auth::id() ?? $herdaDe?->stp_usuario_id,
                 'stp_maquininha_id' => $maquininha->id,
                 'stp_opcaopagamento_id' => $opcao?->id,
                 'stp_valor_solicitado' => $valorCobrado,
                 'stp_valor_pago' => 0,
                 'stp_status' => StonePedidoStatus::Aguardando,
                 'stp_modo' => $modo,
+                'stp_substitui_id' => $substitui?->id,
             ]);
         } catch (UniqueConstraintViolationException) {
             throw new StoneConnectException('Já existe uma cobrança aguardando na maquininha para este pedido. Acompanhe a existente antes de enviar outra.');
@@ -713,7 +717,13 @@ class StoneRecebimentoService
     {
         $status = $order['status'] ?? null;
 
-        if (in_array($status, ['canceled', 'failed'], true)) {
+        if (in_array($status, ['canceled', 'failed'], true) && (float) $stonePedido->stp_valor_pago > 0) {
+            // Já recebeu parte na maquininha: o status local não pode virar
+            // cancelado/falha (o pagamento continua na venda).
+            Log::channel('stone')->warning('Pedido pago em parte consta como '.$status.' na Stone: status local mantido', [
+                'stone_pedido_id' => $stonePedido->id, 'order_id' => $order['id'] ?? null,
+            ]);
+        } elseif (in_array($status, ['canceled', 'failed'], true)) {
             $stonePedido->update([
                 'stp_status' => $status === 'canceled' ? StonePedidoStatus::Cancelado : StonePedidoStatus::Falha,
                 'stp_order_id' => $stonePedido->stp_order_id ?? ($order['id'] ?? null),
@@ -848,10 +858,24 @@ class StoneRecebimentoService
             throw new StoneConnectException('Só se encerra uma cobrança que recebeu parte do valor e segue aberta na maquininha.');
         }
 
-        $this->connect->fecharPedido($atual->stp_order_id, 'paid');
+        $this->fecharParcialNaStone($atual, 'Cobrança encerrada com o restante recebido fora da maquininha');
 
-        DB::transaction(function () use ($atual): void {
-            $travado = StonePedido::whereKey($atual->id)->lockForUpdate()->first();
+        return $atual->fresh();
+    }
+
+    /**
+     * Fecha na Stone (como paga) uma ordem que recebeu só parte do valor e
+     * reduz o solicitado ao que entrou, tirando-a da lista do POS. A chamada à
+     * Stone fica fora de transação; a gravação relê com lock.
+     *
+     * @throws StoneConnectException
+     */
+    private function fecharParcialNaStone(StonePedido $pedido, string $mensagemLog): void
+    {
+        $this->connect->fecharPedido($pedido->stp_order_id, 'paid');
+
+        DB::transaction(function () use ($pedido, $mensagemLog): void {
+            $travado = StonePedido::whereKey($pedido->id)->lockForUpdate()->first();
 
             if ($travado->stp_fechado_em !== null) {
                 return;
@@ -866,14 +890,146 @@ class StoneRecebimentoService
                 'stp_fechado_em' => now(),
             ]);
 
-            Log::channel('stone')->info('Cobrança encerrada com o restante recebido fora da maquininha', [
+            Log::channel('stone')->info($mensagemLog, [
                 'stone_pedido_id' => $travado->id, 'order_id' => $travado->stp_order_id,
                 'valor_solicitado_original' => $original, 'valor_pago' => (float) $travado->stp_valor_pago,
                 'usuario_id' => Auth::id(),
             ]);
         });
+    }
 
-        return $atual->fresh();
+    // ── Ordem Listado sempre igual ao saldo ─────────────────────────────────
+
+    /**
+     * Depois de um charge.paid: agenda (para depois da resposta do webhook) o
+     * ajuste das ordens Listado da venda ao saldo. Só quando há o que ajustar.
+     */
+    public function agendarAjusteDoListado(?StonePedido $pedido): void
+    {
+        if (! $pedido || blank($pedido->stp_venda_id) || ! config('services.stone.listado_renovar_saldo')) {
+            return;
+        }
+
+        if ($pedido->stp_modo !== StonePedidoModo::Listado && ! StonePedido::where('stp_venda_id', $pedido->stp_venda_id)
+            ->where('stp_modo', StonePedidoModo::Listado->value)
+            ->whereIn('stp_status', StonePedidoStatus::valoresPendentes())
+            ->exists()) {
+            return;
+        }
+
+        AjustarCobrancaListadoJob::dispatchAfterResponse((int) $pedido->stp_venda_id);
+    }
+
+    /**
+     * No Pedido Listado o POS sugere sempre o valor TOTAL da ordem e aceita
+     * qualquer valor (documentação Connect Stone). Para o operador nunca ver na
+     * maquininha mais do que a venda ainda deve, as ordens Listado pendentes da
+     * venda são mantidas iguais ao saldo (total − pago):
+     *  - ordem paga em parte → fechada na Stone pelo que entrou;
+     *  - ordens sem pagamento que passam do saldo → canceladas na Stone (da mais nova para a mais antiga);
+     *  - o que ficou descoberto vai numa NOVA ordem Listado (mesma maquininha,
+     *    mesma origem/mesa/pedido, stp_substitui_id apontando a anterior).
+     * Não mexe se houver cobrança Direto pendente ou de resultado desconhecido,
+     * nem em venda já finalizada/cancelada. Idempotente: sem parcial e sem
+     * excesso, não faz nada. Falha ao fechar/cancelar interrompe o ajuste sem
+     * reenviar (nunca duas ordens pelo mesmo saldo) — stone:conciliar-pedidos refaz.
+     *
+     * @return ?StonePedido A nova ordem enviada, se houve
+     */
+    public function ajustarCobrancasListadoAoSaldo(Venda $venda): ?StonePedido
+    {
+        if (! config('services.stone.listado_renovar_saldo')) {
+            return null;
+        }
+
+        $venda = $venda->fresh();
+        if (! $venda || $venda->venda_status !== 'INICIADA') {
+            return null;
+        }
+
+        $cobrancas = StonePedido::where('stp_venda_id', $venda->id)
+            ->whereIn('stp_status', StonePedidoStatus::valoresPendentes())
+            ->orderBy('id')
+            ->get();
+
+        $bloqueio = $cobrancas->first(fn (StonePedido $stp): bool => $stp->stp_modo === StonePedidoModo::Direto
+            || $stp->stp_status === StonePedidoStatus::Indeterminado
+            || blank($stp->stp_order_id)
+            || $stp->stp_fechado_em !== null);
+
+        if ($bloqueio) {
+            if ($cobrancas->contains(fn (StonePedido $stp): bool => $stp->stp_status === StonePedidoStatus::PagoParcial)) {
+                Log::channel('stone')->info('Ajuste do Listado ao saldo adiado: há cobrança Direto, desconhecida ou sem order_id', [
+                    'venda_id' => $venda->id, 'stone_pedido_id' => $bloqueio->id,
+                ]);
+            }
+
+            return null;
+        }
+
+        $encerradas = collect();
+
+        try {
+            foreach ($cobrancas->where('stp_status', StonePedidoStatus::PagoParcial) as $parcial) {
+                $this->fecharParcialNaStone($parcial, 'Ordem Listado paga em parte fechada para reenviar pelo saldo');
+                $encerradas->push($parcial);
+            }
+
+            $abertas = $cobrancas->where('stp_status', StonePedidoStatus::Aguardando)->values();
+            $devido = SaldoVenda::restante($venda->fresh());
+            $saldoAberto = round($abertas->sum(fn (StonePedido $stp): float => (float) $stp->stp_valor_solicitado - (float) $stp->stp_valor_pago), 2);
+
+            foreach ($abertas->sortByDesc('id') as $aberta) {
+                if ($saldoAberto <= $devido + self::TOLERANCIA) {
+                    break;
+                }
+
+                $this->cancelarNaStone($aberta);
+                $saldoAberto = round($saldoAberto - ((float) $aberta->stp_valor_solicitado - (float) $aberta->stp_valor_pago), 2);
+                $encerradas->push($aberta);
+            }
+        } catch (StoneConnectException $e) {
+            Log::channel('stone')->error('Falha ao ajustar a ordem Listado ao saldo (stone:conciliar-pedidos tenta de novo)', [
+                'venda_id' => $venda->id, 'erro' => $e->getMessage(),
+            ]);
+
+            return null;
+        }
+
+        if ($encerradas->isEmpty()) {
+            return null;
+        }
+
+        $venda = $venda->fresh();
+        $novoValor = round(SaldoVenda::restante($venda) - SaldoVenda::aguardandoNaMaquininha($venda), 2);
+
+        if ($novoValor <= self::TOLERANCIA || $venda->venda_status !== 'INICIADA') {
+            return null;
+        }
+
+        $anterior = $encerradas->sortByDesc('id')->first();
+        $maquininha = Maquininha::find($anterior->stp_maquininha_id);
+        $origem = $encerradas->sortBy('id')->first();
+
+        if (! $maquininha) {
+            return null;
+        }
+
+        try {
+            $nova = $this->enviar($venda, null, $maquininha, $novoValor, StonePedidoModo::Listado, $origem, $anterior);
+        } catch (StoneConnectException $e) {
+            Log::channel('stone')->error('Falha ao reenviar a ordem Listado pelo saldo', [
+                'venda_id' => $venda->id, 'substitui' => $anterior->id, 'valor' => $novoValor, 'erro' => $e->getMessage(),
+            ]);
+
+            return null;
+        }
+
+        Log::channel('stone')->info('Ordem Listado reenviada pelo saldo', [
+            'venda_id' => $venda->id, 'stone_pedido_id' => $nova->id, 'substitui' => $anterior->id, 'valor' => $novoValor,
+        ]);
+
+        return $nova;
     }
 
     /** Status em que o pedido pode seguir aberto na lista do POS sem pagamento recebido. */
@@ -1061,66 +1217,95 @@ class StoneRecebimentoService
             $pedido->forceFill(['stp_venda_id' => $venda->id])->save();
         }
 
-        $fechar = DB::transaction(function () use ($webhook, $pedido, $charge, $meta, $valor) {
-            $pedido = StonePedido::whereKey($pedido->id)->lockForUpdate()->first();
-            $venda = Venda::find($pedido->stp_venda_id);
+        $chargeId = $charge['id'] ?? null;
 
-            if (! $venda || $valor <= 0) {
-                return false;
-            }
+        try {
+            $fechar = DB::transaction(function () use ($webhook, $pedido, $charge, $chargeId, $meta, $valor) {
+                // Todos os charges da mesma ordem serializam neste lock: a checagem de
+                // duplicidade abaixo e o índice único de pg_venda_stone_charge_id garantem
+                // que um charge entregue duas vezes (ou reprocessado) vire um só pagamento.
+                $pedido = StonePedido::whereKey($pedido->id)->lockForUpdate()->first();
+                $venda = Venda::find($pedido->stp_venda_id);
 
-            $bandeiraId = $this->resolverBandeira($meta['scheme_name'] ?? null);
-            $opcaoId = $pedido->stp_opcaopagamento_id ?? $this->resolverOpcaoStone($charge);
+                if (! $venda || $valor <= 0) {
+                    return false;
+                }
 
-            $pagamento = PagamentosVenda::create([
-                'pg_venda_venda_id' => $venda->id,
-                'pg_venda_opcaopagamento_id' => $opcaoId,
-                'pg_venda_cartao_id' => $bandeiraId,
-                'pg_venda_maquininha_id' => $pedido->stp_maquininha_id,
-                'pg_venda_numero_autorizacao_cartao' => $meta['authorization_code'] ?? $charge['code'] ?? null,
-                'pg_venda_tipo_integracao' => 'integrated',
-                'pg_venda_valor_pagamento' => $valor,
-                'pg_venda_valor_recebido' => $valor,
-                'pg_venda_valor_pago_pelo_cliente' => $valor,
-                'pg_venda_valor_troco' => 0,
-                'pg_venda_valor_acrescimo' => 0,
-                'pg_venda_valor_desconto' => 0,
-            ]);
+                if (filled($chargeId) && PagamentosVenda::where('pg_venda_stone_charge_id', $chargeId)->exists()) {
+                    return false;
+                }
 
-            $webhook->forceFill(['stw_pagamento_venda_id' => $pagamento->id])->save();
+                $bandeiraId = $this->resolverBandeira($meta['scheme_name'] ?? null);
+                $opcaoId = $pedido->stp_opcaopagamento_id ?? $this->resolverOpcaoStone($charge);
 
-            $pago = round((float) $pedido->stp_valor_pago + $valor, 2);
-            $completo = $pago + 0.005 >= (float) $pedido->stp_valor_solicitado;
-
-            $pedido->update([
-                'stp_valor_pago' => $pago,
-                'stp_charge_id' => $charge['id'] ?? $pedido->stp_charge_id,
-                'stp_charge_code' => $charge['code'] ?? $pedido->stp_charge_code,
-                'stp_status' => $completo ? StonePedidoStatus::Pago : StonePedidoStatus::PagoParcial,
-            ]);
-
-            if ($venda->venda_status === 'FINALIZADA') {
-                // Não deveria acontecer (finalização é bloqueada com pedido pendente).
-                Log::channel('stone')->warning('charge.paid recebido para venda já FINALIZADA', [
-                    'venda_id' => $venda->id, 'stone_pedido_id' => $pedido->id, 'charge_id' => $charge['id'] ?? null,
+                $pagamento = PagamentosVenda::create([
+                    'pg_venda_venda_id' => $venda->id,
+                    'pg_venda_opcaopagamento_id' => $opcaoId,
+                    'pg_venda_cartao_id' => $bandeiraId,
+                    'pg_venda_maquininha_id' => $pedido->stp_maquininha_id,
+                    'pg_venda_numero_autorizacao_cartao' => $meta['authorization_code'] ?? $charge['code'] ?? null,
+                    'pg_venda_tipo_integracao' => 'integrated',
+                    'pg_venda_stone_charge_id' => $chargeId,
+                    'pg_venda_valor_pagamento' => $valor,
+                    'pg_venda_valor_recebido' => $valor,
+                    'pg_venda_valor_pago_pelo_cliente' => $valor,
+                    'pg_venda_valor_troco' => 0,
+                    'pg_venda_valor_acrescimo' => 0,
+                    'pg_venda_valor_desconto' => 0,
                 ]);
-            } else {
-                $venda->venda_valor_pago = round((float) $venda->venda_valor_pago + $valor, 2);
-                $venda->save();
-            }
 
-            Log::channel('stone')->info('Pagamento Stone lançado', [
-                'venda_id' => $venda->id, 'stone_pedido_id' => $pedido->id,
-                'pagamento_venda_id' => $pagamento->id, 'valor' => $valor,
-                'status_pedido' => $completo ? 'pago' : 'pago_parcial',
-            ]);
+                $webhook->forceFill(['stw_pagamento_venda_id' => $pagamento->id])->save();
 
-            return $completo && filled($pedido->stp_order_id) && $pedido->stp_fechado_em === null;
-        });
+                $pago = round((float) $pedido->stp_valor_pago + $valor, 2);
+                $completo = $pago + 0.005 >= (float) $pedido->stp_valor_solicitado;
+
+                $pedido->update([
+                    'stp_valor_pago' => $pago,
+                    'stp_charge_id' => $chargeId ?? $pedido->stp_charge_id,
+                    'stp_charge_code' => $charge['code'] ?? $pedido->stp_charge_code,
+                    'stp_status' => $completo ? StonePedidoStatus::Pago : StonePedidoStatus::PagoParcial,
+                ]);
+
+                if ($venda->venda_status === 'FINALIZADA') {
+                    // Não deveria acontecer (finalização é bloqueada com pedido pendente).
+                    Log::channel('stone')->warning('charge.paid recebido para venda já FINALIZADA', [
+                        'venda_id' => $venda->id, 'stone_pedido_id' => $pedido->id, 'charge_id' => $chargeId,
+                    ]);
+                } else {
+                    $venda->venda_valor_pago = round((float) $venda->venda_valor_pago + $valor, 2);
+                    $venda->save();
+                }
+
+                Log::channel('stone')->info('Pagamento Stone lançado', [
+                    'venda_id' => $venda->id, 'stone_pedido_id' => $pedido->id,
+                    'pagamento_venda_id' => $pagamento->id, 'valor' => $valor,
+                    'status_pedido' => $completo ? 'pago' : 'pago_parcial',
+                ]);
+
+                $excedente = SaldoVenda::excedente($venda);
+                if ($excedente > 0) {
+                    // A maquininha não limita o valor no Listado: o dinheiro já foi
+                    // capturado, então entra, e o excedente fica para o caixa tratar
+                    // (troco, haver do cliente ou estorno no POS) antes de finalizar.
+                    Log::channel('stone')->warning('Sobrepagamento na maquininha: venda recebeu mais que o total', [
+                        'venda_id' => $venda->id, 'stone_pedido_id' => $pedido->id, 'charge_id' => $chargeId,
+                        'valor_total' => (float) $venda->venda_valor_total, 'valor_pago' => (float) $venda->venda_valor_pago,
+                        'excedente' => $excedente,
+                    ]);
+                }
+
+                return $completo && filled($pedido->stp_order_id) && $pedido->stp_fechado_em === null;
+            });
+        } catch (UniqueConstraintViolationException) {
+            // Corrida entre duas entregas do mesmo charge: a outra já lançou o pagamento.
+            return;
+        }
 
         if ($fechar) {
             $this->fecharPedidoNaStone($pedido->fresh());
         }
+
+        $this->agendarAjusteDoListado($pedido->fresh());
 
         // No-op para StonePedido de origem Venda (fluxo do PDV) — quem
         // finaliza continua sendo o operador em OperarVenda.
@@ -1191,6 +1376,9 @@ class StoneRecebimentoService
 
                 if ($venda) {
                     $this->vendas->atualizarValoresdaVenda($venda->id);
+
+                    // Estornado o que tinha sido pago a mais: o haver gerado por esse excedente sai.
+                    app(HaverClienteService::class)->reconciliarCreditoComPagamentos($venda);
                 }
 
                 if ($vendaFinalizada && $venda) {
