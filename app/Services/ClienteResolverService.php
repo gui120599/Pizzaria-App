@@ -96,6 +96,52 @@ class ClienteResolverService
     }
 
     /**
+     * Endereço do cadastro num texto só (rua, número, bairro): o que o
+     * cardápio pré-preenche ao reconhecer o WhatsApp.
+     */
+    public function enderecoEmTexto(Cliente $cliente): string
+    {
+        return collect([$cliente->cliente_endereco, $cliente->cliente_numero_endereco, $cliente->cliente_bairro])
+            ->map(fn (?string $parte): string => trim((string) $parte))
+            ->filter(fn (string $parte): bool => $parte !== '')
+            ->implode(', ');
+    }
+
+    /**
+     * Grava no cadastro o endereço digitado no checkout do cardápio, que é um
+     * texto só. Se for o mesmo que o cardápio pré-preencheu, o cadastro fica
+     * como está: gravá-lo em cliente_endereco somaria número e bairro de novo
+     * a cada pedido, até estourar a coluna. Se mudou, o texto vira o endereço
+     * do cadastro e o número e o bairro antigos saem, porque já estão nele.
+     * Endereço vazio (retirada) nunca apaga o cadastro.
+     */
+    public function registrarEnderecoDoCardapio(Cliente $cliente, ?string $endereco): void
+    {
+        $endereco = $this->presente($endereco);
+
+        if ($endereco === null || $this->mesmoEndereco($endereco, $this->enderecoEmTexto($cliente))) {
+            return;
+        }
+
+        $cliente->update([
+            'cliente_endereco' => $endereco,
+            'cliente_numero_endereco' => null,
+            'cliente_bairro' => null,
+        ]);
+    }
+
+    /** Compara ignorando maiúsculas, espaços repetidos e espaços em volta das vírgulas. */
+    private function mesmoEndereco(string $endereco, string $outro): bool
+    {
+        $normalizar = fn (string $texto): string => mb_strtolower(trim(
+            (string) preg_replace(['/\s*,\s*/u', '/\s+/u'], [', ', ' '], $texto),
+            ' ,',
+        ));
+
+        return $normalizar($endereco) === $normalizar($outro);
+    }
+
+    /**
      * @param  array<string, mixed>  $dados
      */
     private function resolverComChaves(array $dados, string $nome, ?string $cpf, ?string $cnpj, ?string $celular, ?string $cep): Cliente

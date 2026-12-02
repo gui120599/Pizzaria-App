@@ -164,17 +164,11 @@ class CardapioCheckoutController extends Controller
             return response()->json(['encontrado' => false]);
         }
 
-        $endereco = collect([
-            $cliente->cliente_endereco,
-            $cliente->cliente_numero_endereco,
-            $cliente->cliente_bairro,
-        ])->filter()->implode(', ');
-
         return response()->json([
             'encontrado' => true,
             'cliente_id' => $cliente->id,
             'nome' => $cliente->cliente_nome,
-            'endereco' => $endereco,
+            'endereco' => $clienteResolver->enderecoEmTexto($cliente),
         ]);
     }
 
@@ -194,11 +188,7 @@ class CardapioCheckoutController extends Controller
                 'cliente_id' => $cliente->id,
                 'nome' => $cliente->cliente_nome,
                 'celular' => $cliente->cliente_celular,
-                'endereco' => collect([
-                    $cliente->cliente_endereco,
-                    $cliente->cliente_numero_endereco,
-                    $cliente->cliente_bairro,
-                ])->filter()->implode(', '),
+                'endereco' => app(ClienteResolverService::class)->enderecoEmTexto($cliente),
             ]);
 
         return response()->json(['clientes' => $clientes]);
@@ -230,6 +220,8 @@ class CardapioCheckoutController extends Controller
             'pagamento_nome' => 'required|string|max:100',
             'opcao_pagamento_id' => 'nullable|integer|exists:opcoes_pagamentos,id',
             'troco_para' => 'nullable|numeric|min:0',
+            // Mesmo limite de clientes.cliente_endereco, onde o endereço é guardado.
+            'endereco' => 'nullable|string|max:255',
             'itens' => 'required|array|min:1',
             'itens.*.id' => 'required|integer|exists:produtos,id',
             'itens.*.qty' => 'required|integer|min:1|max:99',
@@ -254,6 +246,8 @@ class CardapioCheckoutController extends Controller
             'itens.*.adicionais' => 'nullable|array|max:20',
             'itens.*.adicionais.*' => 'integer',
             'codigo_cupom' => 'nullable|string|max:50',
+        ], [
+            'endereco.max' => 'O endereço de entrega pode ter no máximo 255 caracteres.',
         ]);
 
         $opcaoPagamentoId = $request->integer('opcao_pagamento_id') ?: null;
@@ -315,8 +309,8 @@ class CardapioCheckoutController extends Controller
         $cliente = $clienteResolver->resolverOuCriar([
             'nome' => $request->nome,
             'celular' => $request->telefone,
-            'endereco' => $request->endereco,
         ]);
+        $clienteResolver->registrarEnderecoDoCardapio($cliente, $request->endereco);
 
         // Monta descrição do pagamento
         $descricaoPagamento = $request->pagamento_nome;

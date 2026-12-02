@@ -68,7 +68,7 @@
     {{-- Endereço (só na entrega) --}}
     <div x-show="$store.cart.form.requerEndereco" x-cloak>
         <label for="checkout-endereco" class="rotulo">Endereço de entrega <span class="text-tomate">*</span></label>
-        <input id="checkout-endereco" type="text" autocomplete="street-address" x-model="$store.cart.form.endereco"
+        <input id="checkout-endereco" type="text" autocomplete="street-address" maxlength="255" x-model="$store.cart.form.endereco"
                placeholder="Rua, número, bairro e referência"
                class="campo" :class="$store.cart.erros.endereco && 'border-tomate'">
         <p x-show="$store.cart.erros.endereco" x-cloak x-text="$store.cart.erros.endereco" class="mt-1.5 text-xs text-tomate"></p>
