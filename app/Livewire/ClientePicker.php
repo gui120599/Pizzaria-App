@@ -34,6 +34,20 @@ class ClientePicker extends Component
         'SP' => 'São Paulo', 'SE' => 'Sergipe', 'TO' => 'Tocantins',
     ];
 
+    /**
+     * Campos que a página pai recebe em clienteData: pelo evento
+     * pedido-cliente-atualizado e pelo espelho no navegador
+     * (cliente-picker.blade.php), que os copia a cada digitação para o
+     * "Salvar" da página nunca sair com o valor antigo.
+     *
+     * @var list<string>
+     */
+    public const CAMPOS_DO_PEDIDO = [
+        'clienteId', 'celular', 'nome',
+        'enderecoRua', 'enderecoNumero', 'enderecoBairro', 'enderecoCidade', 'enderecoUf', 'enderecoCep',
+        'enderecoEntrega', 'semCliente',
+    ];
+
     public ?int $clienteId = null;
 
     public string $celular = '';
@@ -258,19 +272,9 @@ class ClientePicker extends Component
 
     private function emitirMudanca(): void
     {
-        $this->dispatch('pedido-cliente-atualizado', dados: [
-            'clienteId' => $this->clienteId,
-            'celular' => $this->celular,
-            'nome' => $this->nome,
-            'enderecoRua' => $this->enderecoRua,
-            'enderecoNumero' => $this->enderecoNumero,
-            'enderecoBairro' => $this->enderecoBairro,
-            'enderecoCidade' => $this->enderecoCidade,
-            'enderecoUf' => $this->enderecoUf,
-            'enderecoCep' => $this->enderecoCep,
-            'enderecoEntrega' => $this->enderecoEntrega,
-            'semCliente' => $this->semCliente,
-        ]);
+        $this->dispatch('pedido-cliente-atualizado', dados: collect(self::CAMPOS_DO_PEDIDO)
+            ->mapWithKeys(fn (string $campo): array => [$campo => $this->{$campo}])
+            ->all());
     }
 
     public function render()
