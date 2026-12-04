@@ -47,6 +47,11 @@
                     class="text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300">
                     <x-filament::icon icon="heroicon-o-printer" class="h-4 w-4" />
                 </a>
+                <a href="{{ route('relatorios.extrato_cliente.imprimir', ['cliente' => $cliente->id]) }}" target="_blank"
+                    title="Extrato com compras e pagamentos"
+                    class="text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300">
+                    <x-filament::icon icon="heroicon-o-document-text" class="h-4 w-4" />
+                </a>
             @endif
         </div>
     </div>
