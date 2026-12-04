@@ -29,6 +29,7 @@ use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\ReferenciaInfluenciadorController;
 use App\Http\Controllers\RelatorioContasPagarReceberController;
 use App\Http\Controllers\RelatorioDebitosClientesController;
+use App\Http\Controllers\RelatorioExtratoClienteController;
 use App\Http\Controllers\RelatorioFechamentoCaixaController;
 use App\Http\Controllers\RelatorioFiscalNotasController;
 use App\Http\Controllers\RelatorioSessaoCaixaController;
@@ -138,6 +139,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/relatorios/sessao-caixa/imprimir', [RelatorioSessaoCaixaController::class, 'imprimir'])->name('relatorios.sessao_caixa.imprimir')->middleware('permission:view:relatorio_financeiro');
     // Autorização no controller: quem vê clientes OU opera o PDV (aba Pendentes).
     Route::get('/relatorios/debitos-clientes/imprimir', [RelatorioDebitosClientesController::class, 'imprimir'])->name('relatorios.debitos_clientes.imprimir');
+    Route::get('/relatorios/extrato-cliente/{cliente}/imprimir', [RelatorioExtratoClienteController::class, 'imprimir'])->name('relatorios.extrato_cliente.imprimir');
 
     // accept:pedido: mesma permission de quem confirma/rejeita pedido do cardápio
     // (Gerente/Atendente hoje) — bloqueia Entregador e também Caixa, que nunca
