@@ -31,7 +31,7 @@ class RelatorioTaxaServico extends BaseDashboard
 
     protected static string $routePath = '/relatorio-taxa-servico';
 
-    protected static ?string $title = 'Taxa de Serviço por Garçom';
+    protected static ?string $title = 'Taxa de Serviço — Salão e Cozinha';
 
     protected static ?string $navigationLabel = 'Relatório Taxa de Serviço';
 
@@ -45,7 +45,16 @@ class RelatorioTaxaServico extends BaseDashboard
     {
         return $schema->components([
             Section::make('Filtros')
-                ->description('Vendas finalizadas no período.')
+                ->description(function (): string {
+                    $service = new RelatorioTaxaServicoService;
+                    $desde = $service->divisaoCozinhaDesde();
+
+                    return $desde === null
+                        ? 'Vendas finalizadas no período.'
+                        : 'Vendas finalizadas no período. A partir de '.$desde->format('d/m/Y').', o líquido da taxa é dividido: '
+                            .number_format(100 - $service->percentualCozinha(), 0, ',', '.').'% garçom / '
+                            .number_format($service->percentualCozinha(), 0, ',', '.').'% cozinha.';
+                })
                 ->icon('heroicon-o-funnel')
                 ->columns(4)
                 ->columnSpanFull()
