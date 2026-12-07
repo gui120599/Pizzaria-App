@@ -47,7 +47,7 @@ class TaxaServicoDetalhamentoWidget extends BaseWidget
                 TextColumn::make('mesas')
                     ->label('Mesas'),
                 ViewColumn::make('rodadas')
-                    ->label('Rodadas (pedido · mesa · garçom · taxa)')
+                    ->label('Rodadas (pedido · mesa · garçom · taxa · divisão)')
                     ->view('filament.widgets.partials.taxa-servico-rodadas'),
             ]);
     }

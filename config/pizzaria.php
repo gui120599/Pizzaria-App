@@ -114,6 +114,21 @@ return [
 
         /*
         |----------------------------------------------------------------------
+        | Divisão da taxa de serviço com a cozinha
+        |----------------------------------------------------------------------
+        |
+        | No Relatório de Taxa de Serviço, vendas finalizadas a partir da data
+        | abaixo têm o líquido da taxa dividido: este percentual vai para a
+        | cozinha (equipe inteira) e o restante para o garçom. Vendas
+        | anteriores continuam 100% do garçom.
+        |
+        */
+
+        'taxa_servico_percentual_cozinha' => (float) env('PIZZARIA_TAXA_SERVICO_PERCENTUAL_COZINHA', 50),
+        'taxa_servico_divisao_cozinha_desde' => env('PIZZARIA_TAXA_SERVICO_DIVISAO_COZINHA_DESDE', '2026-11-30'),
+
+        /*
+        |----------------------------------------------------------------------
         | Alerta de mesa parada
         |----------------------------------------------------------------------
         |

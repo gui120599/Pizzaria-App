@@ -21,6 +21,10 @@ use Illuminate\Support\Facades\DB;
  * Da taxa bruta saem a taxa da maquininha (proporcional) e o imposto da
  * NFC-e, chegando na taxa líquida — ver aplicarDescontos().
  * No modo "sessao", a taxa da mesa inteira vai para o garçom que a abriu.
+ * O líquido de cada rodada é dividido entre garçom e cozinha (equipe
+ * inteira) nas vendas finalizadas a partir de
+ * config('pizzaria.salao.taxa_servico_divisao_cozinha_desde') — ver
+ * dividirComCozinha().
  *
  * Filtros (mesmo shape da página RelatorioTaxaServico): inicio, fim,
  * garcom_id, atribuicao (rodada|sessao, padrão rodada).
@@ -71,9 +75,24 @@ class RelatorioTaxaServicoService
     }
 
     /**
+     * Data a partir da qual o líquido da taxa é dividido com a cozinha.
+     */
+    public function divisaoCozinhaDesde(): ?Carbon
+    {
+        $desde = config('pizzaria.salao.taxa_servico_divisao_cozinha_desde');
+
+        return ! empty($desde) ? Carbon::parse($desde)->startOfDay() : null;
+    }
+
+    public function percentualCozinha(): float
+    {
+        return max(0.0, min(100.0, (float) config('pizzaria.salao.taxa_servico_percentual_cozinha', 0)));
+    }
+
+    /**
      * Uma linha por rodada (pedido) de mesa em cada venda.
      *
-     * @return Collection<int, array{key: string, pedido_id: int, venda_id: int, finalizada_em: Carbon, sessao_id: int, mesa: string, garcom_id: int, garcom: string, percentual: float, consumo: float, taxa: float, desconto_maquininha: float, desconto_imposto: float, taxa_liquida: float}>
+     * @return Collection<int, array{key: string, pedido_id: int, venda_id: int, finalizada_em: Carbon, sessao_id: int, mesa: string, garcom_id: int, garcom: string, percentual: float, consumo: float, taxa: float, desconto_maquininha: float, desconto_imposto: float, taxa_liquida: float, percentual_cozinha: float, parte_garcom: float, parte_cozinha: float}>
      */
     public function linhas(): Collection
     {
@@ -195,9 +214,34 @@ class RelatorioTaxaServicoService
                 ...$linha,
                 'taxa_liquida' => round($linha['taxa'] - $linha['desconto_maquininha'] - $linha['desconto_imposto'], 2),
             ])
+            ->when($cobradas, fn (Collection $linhas) => $linhas->map($this->dividirComCozinha(...)))
             ->when(! empty($this->filtros['garcom_id']), fn (Collection $linhas) => $linhas
                 ->where('garcom_id', (int) $this->filtros['garcom_id']))
             ->values();
+    }
+
+    /**
+     * Divide o líquido da rodada entre garçom e cozinha. Como bruto,
+     * maquininha e imposto saem na mesma proporção, basta dividir o líquido.
+     * O centavo ímpar fica com o garçom; as duas partes somam o líquido.
+     *
+     * @param  array<string, mixed>  $linha
+     * @return array<string, mixed>
+     */
+    private function dividirComCozinha(array $linha): array
+    {
+        $desde = $this->divisaoCozinhaDesde();
+        $percentual = $desde !== null && $linha['finalizada_em']->gte($desde) ? $this->percentualCozinha() : 0.0;
+
+        $liquidaCents = (int) round($linha['taxa_liquida'] * 100);
+        $cozinhaCents = $liquidaCents > 0 ? (int) floor($liquidaCents * $percentual / 100) : 0;
+
+        return [
+            ...$linha,
+            'percentual_cozinha' => $percentual,
+            'parte_garcom' => ($liquidaCents - $cozinhaCents) / 100,
+            'parte_cozinha' => $cozinhaCents / 100,
+        ];
     }
 
     /**
@@ -271,7 +315,7 @@ class RelatorioTaxaServicoService
     /**
      * Uma linha por venda, com as rodadas (pedido, garçom e taxa da rodada).
      *
-     * @return Collection<int, array{key: string, venda_id: int, finalizada_em: Carbon, mesas: string, rodadas: array<int, array{pedido_id: int, mesa: string, garcom: string, consumo: float, taxa: float, desconto_maquininha: float, desconto_imposto: float, taxa_liquida: float}>, consumo: float, taxa: float, desconto_maquininha: float, desconto_imposto: float, taxa_liquida: float}>
+     * @return Collection<int, array{key: string, venda_id: int, finalizada_em: Carbon, mesas: string, rodadas: array<int, array{pedido_id: int, mesa: string, garcom: string, consumo: float, taxa: float, desconto_maquininha: float, desconto_imposto: float, taxa_liquida: float, parte_garcom: float, parte_cozinha: float}>, consumo: float, taxa: float, desconto_maquininha: float, desconto_imposto: float, taxa_liquida: float, parte_garcom: float, parte_cozinha: float}>
      */
     public function porVenda(): Collection
     {
@@ -291,6 +335,8 @@ class RelatorioTaxaServicoService
                     'desconto_maquininha' => $rodada['desconto_maquininha'],
                     'desconto_imposto' => $rodada['desconto_imposto'],
                     'taxa_liquida' => $rodada['taxa_liquida'],
+                    'parte_garcom' => $rodada['parte_garcom'],
+                    'parte_cozinha' => $rodada['parte_cozinha'],
                 ])->values()->all(),
                 ...self::somas($rodadas),
             ])
@@ -298,7 +344,7 @@ class RelatorioTaxaServicoService
     }
 
     /**
-     * @return Collection<int, array{key: string, garcom_id: int, garcom: string, mesas: int, vendas: int, consumo: float, taxa: float, desconto_maquininha: float, desconto_imposto: float, taxa_liquida: float}>
+     * @return Collection<int, array{key: string, garcom_id: int, garcom: string, mesas: int, vendas: int, consumo: float, taxa: float, desconto_maquininha: float, desconto_imposto: float, taxa_liquida: float, parte_garcom: float, parte_cozinha: float}>
      */
     public function porGarcom(): Collection
     {
@@ -312,12 +358,12 @@ class RelatorioTaxaServicoService
                 'vendas' => $linhas->pluck('venda_id')->unique()->count(),
                 ...self::somas($linhas),
             ])
-            ->sortByDesc('taxa_liquida')
+            ->sortByDesc('parte_garcom')
             ->values();
     }
 
     /**
-     * @return array{consumo: float, taxa: float, desconto_maquininha: float, desconto_imposto: float, taxa_liquida: float, mesas: int, garcons: int}
+     * @return array{consumo: float, taxa: float, desconto_maquininha: float, desconto_imposto: float, taxa_liquida: float, parte_garcom: float, parte_cozinha: float, mesas: int, garcons: int}
      */
     public function totais(): array
     {
@@ -332,7 +378,7 @@ class RelatorioTaxaServicoService
 
     /**
      * @param  Collection<int, array<string, mixed>>  $linhas
-     * @return array{consumo: float, taxa: float, desconto_maquininha: float, desconto_imposto: float, taxa_liquida: float}
+     * @return array{consumo: float, taxa: float, desconto_maquininha: float, desconto_imposto: float, taxa_liquida: float, parte_garcom: float, parte_cozinha: float}
      */
     private static function somas(Collection $linhas): array
     {
@@ -342,6 +388,8 @@ class RelatorioTaxaServicoService
             'desconto_maquininha' => round($linhas->sum('desconto_maquininha'), 2),
             'desconto_imposto' => round($linhas->sum('desconto_imposto'), 2),
             'taxa_liquida' => round($linhas->sum('taxa_liquida'), 2),
+            'parte_garcom' => round($linhas->sum('parte_garcom'), 2),
+            'parte_cozinha' => round($linhas->sum('parte_cozinha'), 2),
         ];
     }
 }

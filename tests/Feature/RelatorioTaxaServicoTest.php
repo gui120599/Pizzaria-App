@@ -46,6 +46,11 @@ class RelatorioTaxaServicoTest extends TestCase
     {
         parent::setUp();
 
+        config([
+            'pizzaria.salao.taxa_servico_percentual_cozinha' => 50,
+            'pizzaria.salao.taxa_servico_divisao_cozinha_desde' => '2026-11-30',
+        ]);
+
         $this->ana = User::factory()->garcom()->create(['name' => 'Ana', 'name_first' => 'Ana']);
         $this->bruno = User::factory()->garcom()->create(['name' => 'Bruno', 'name_first' => 'Bruno']);
         $this->produto = Produto::create([
@@ -83,7 +88,7 @@ class RelatorioTaxaServicoTest extends TestCase
     }
 
     /** Venda FINALIZADA com todos os itens da sessão (taxa calculada pelo VendaService). */
-    private function vendaFinalizada(SessaoMesa $sessao, bool $taxaRemovida = false): Venda
+    private function vendaFinalizada(SessaoMesa $sessao, bool $taxaRemovida = false, ?string $finalizadaEm = null): Venda
     {
         $venda = Venda::create([
             'venda_status' => 'INICIADA',
@@ -94,7 +99,7 @@ class RelatorioTaxaServicoTest extends TestCase
             ->update(['item_pedido_venda_id' => $venda->id]);
 
         app(VendaService::class)->atualizarValoresdaVenda($venda->id);
-        $venda->update(['venda_status' => 'FINALIZADA', 'venda_datahora_finalizada' => now()]);
+        $venda->update(['venda_status' => 'FINALIZADA', 'venda_datahora_finalizada' => $finalizadaEm ?? now()]);
 
         return $venda->fresh();
     }
@@ -176,7 +181,7 @@ class RelatorioTaxaServicoTest extends TestCase
         $this->vendaFinalizada($sessaoBruno);
 
         $this->assertSame(
-            ['consumo' => 140.0, 'taxa' => 14.0, 'desconto_maquininha' => 0.0, 'desconto_imposto' => 0.0, 'taxa_liquida' => 14.0, 'mesas' => 2, 'garcons' => 2],
+            ['consumo' => 140.0, 'taxa' => 14.0, 'desconto_maquininha' => 0.0, 'desconto_imposto' => 0.0, 'taxa_liquida' => 14.0, 'parte_garcom' => 7.0, 'parte_cozinha' => 7.0, 'mesas' => 2, 'garcons' => 2],
             (new RelatorioTaxaServicoService)->totais(),
         );
 
@@ -262,6 +267,73 @@ class RelatorioTaxaServicoTest extends TestCase
         $this->assertEquals(9.10, round(collect($venda['rodadas'])->sum('taxa_liquida'), 2));
     }
 
+    public function test_divide_o_liquido_meio_a_meio_com_a_cozinha_e_o_centavo_impar_fica_com_o_garcom(): void
+    {
+        $sessao = $this->sessao($this->ana, 'Mesa 1');
+        $this->rodada($sessao, $this->ana, 60.00);
+        $this->rodada($sessao, $this->bruno, 33.30);
+        $this->vendaFinalizada($sessao, finalizadaEm: '2026-11-30 19:00:00'); // taxa 6,00 + 3,33
+
+        $service = new RelatorioTaxaServicoService(['inicio' => '2026-11-01', 'fim' => '2026-12-31']);
+
+        foreach ($service->linhas() as $linha) {
+            $this->assertEquals($linha['taxa_liquida'], round($linha['parte_garcom'] + $linha['parte_cozinha'], 2));
+            $this->assertGreaterThanOrEqual($linha['parte_cozinha'], $linha['parte_garcom']);
+            $this->assertLessThanOrEqual(0.01, round($linha['parte_garcom'] - $linha['parte_cozinha'], 2));
+        }
+
+        $porGarcom = $service->porGarcom()->keyBy('garcom_id');
+        $this->assertEquals(3.00, $porGarcom[$this->ana->id]['parte_garcom']);
+        $this->assertEquals(3.00, $porGarcom[$this->ana->id]['parte_cozinha']);
+        $this->assertEquals(1.67, $porGarcom[$this->bruno->id]['parte_garcom']);
+        $this->assertEquals(1.66, $porGarcom[$this->bruno->id]['parte_cozinha']);
+
+        $totais = $service->totais();
+        $this->assertEquals(9.33, $totais['taxa_liquida']);
+        $this->assertEquals(4.67, $totais['parte_garcom']);
+        $this->assertEquals(4.66, $totais['parte_cozinha']);
+    }
+
+    public function test_venda_antes_do_inicio_da_divisao_fica_inteira_com_o_garcom(): void
+    {
+        $sessaoAntes = $this->sessao($this->ana, 'Mesa 1');
+        $this->rodada($sessaoAntes, $this->ana, 100.00);
+        $this->vendaFinalizada($sessaoAntes, finalizadaEm: '2026-11-29 23:59:00');
+
+        $sessaoDepois = $this->sessao($this->ana, 'Mesa 2');
+        $this->rodada($sessaoDepois, $this->ana, 100.00);
+        $this->vendaFinalizada($sessaoDepois, finalizadaEm: '2026-11-30 00:00:00');
+
+        $service = new RelatorioTaxaServicoService(['inicio' => '2026-11-01', 'fim' => '2026-12-31']);
+        $linhas = $service->linhas()->keyBy('mesa');
+
+        $this->assertEquals(10.00, $linhas['Mesa 1']['parte_garcom']);
+        $this->assertEquals(0.00, $linhas['Mesa 1']['parte_cozinha']);
+        $this->assertEquals(5.00, $linhas['Mesa 2']['parte_garcom']);
+        $this->assertEquals(5.00, $linhas['Mesa 2']['parte_cozinha']);
+
+        $this->assertEquals(15.00, $service->totais()['parte_garcom']);
+        $this->assertEquals(5.00, $service->totais()['parte_cozinha']);
+    }
+
+    public function test_cozinha_recebe_metade_do_liquido_depois_de_maquininha_e_imposto(): void
+    {
+        Empresa::create(['empresa_razao_social' => 'Pizzaria', 'empresa_cnpj' => '11222333000181', 'empresa_percentual_imposto_nfe' => 6]);
+
+        $sessao = $this->sessao($this->ana, 'Mesa 1');
+        $this->rodada($sessao, $this->ana, 100.00);
+        $venda = $this->vendaFinalizada($sessao); // taxa 10,00
+        $venda->update(['venda_valor_total' => 110.00]);
+        $this->pagarNoCredito($venda, 110.00); // maquininha 0,30
+        $venda->update(['venda_status_nfe' => 'Issued']); // imposto 0,60
+
+        $totais = (new RelatorioTaxaServicoService)->totais();
+
+        $this->assertEquals(9.10, $totais['taxa_liquida']);
+        $this->assertEquals(4.55, $totais['parte_garcom']);
+        $this->assertEquals(4.55, $totais['parte_cozinha']);
+    }
+
     public function test_venda_sem_nfce_autorizada_nao_desconta_imposto(): void
     {
         Empresa::create(['empresa_razao_social' => 'Pizzaria', 'empresa_cnpj' => '11222333000181', 'empresa_percentual_imposto_nfe' => 6]);
@@ -314,7 +386,9 @@ class RelatorioTaxaServicoTest extends TestCase
             ->get(route('relatorios.taxa_servico.imprimir'))
             ->assertOk()
             ->assertSeeText('Ana')
-            ->assertSeeText('R$ 10,00');
+            ->assertSeeText('R$ 10,00')
+            ->assertSeeText('Cozinha')
+            ->assertSeeText('R$ 5,00');
     }
 
     public function test_pagina_e_widgets_do_relatorio_renderizam(): void
@@ -325,8 +399,13 @@ class RelatorioTaxaServicoTest extends TestCase
         $this->actingAs(User::factory()->admin()->create(['name_first' => 'Admin']));
 
         Livewire::test(RelatorioTaxaServico::class)->assertOk();
-        Livewire::test(TaxaServicoStatsOverview::class)->assertSeeText('R$ 10,00');
-        Livewire::test(TaxaServicoPorGarcomWidget::class)->assertSeeText('Ana');
+        Livewire::test(TaxaServicoStatsOverview::class)
+            ->assertSeeText('R$ 10,00')
+            ->assertSeeText('Cozinha')
+            ->assertSeeText('R$ 5,00');
+        Livewire::test(TaxaServicoPorGarcomWidget::class)
+            ->assertSeeText('Ana')
+            ->assertSeeText('Cozinha');
         Livewire::test(TaxaServicoDetalhamentoWidget::class)
             ->assertSeeText('Mesa 1')
             ->assertSeeText('Total da venda');

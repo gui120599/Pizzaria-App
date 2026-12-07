@@ -19,7 +19,7 @@ class TaxaServicoStatsOverview extends BaseWidget
 
     protected function getColumns(): int
     {
-        return 4;
+        return 3;
     }
 
     protected function getStats(): array
@@ -27,6 +27,10 @@ class TaxaServicoStatsOverview extends BaseWidget
         $service = new RelatorioTaxaServicoService($this->pageFilters ?? []);
         $totais = $service->totais();
         $semTaxa = $service->semTaxa();
+        $desde = $service->divisaoCozinhaDesde();
+        $regraCozinha = $desde !== null
+            ? number_format($service->percentualCozinha(), 0, ',', '.')."% do líquido desde {$desde->format('d/m/Y')}"
+            : 'Divisão desativada';
 
         return [
             Stat::make('Taxa de serviço (bruta)', $this->brl($totais['taxa']))
@@ -38,6 +42,16 @@ class TaxaServicoStatsOverview extends BaseWidget
                 ->description("Maquininha {$this->brl($totais['desconto_maquininha'])} · Imposto {$this->brl($totais['desconto_imposto'])}")
                 ->descriptionIcon('heroicon-m-banknotes')
                 ->color('success'),
+
+            Stat::make('Salão (garçons)', $this->brl($totais['parte_garcom']))
+                ->description('Parte dos garçons no líquido')
+                ->descriptionIcon('heroicon-m-user')
+                ->color('success'),
+
+            Stat::make('Cozinha', $this->brl($totais['parte_cozinha']))
+                ->description($regraCozinha)
+                ->descriptionIcon('heroicon-m-fire')
+                ->color('warning'),
 
             Stat::make('Mesas atendidas', (string) $totais['mesas'])
                 ->description("{$totais['garcons']} garçom(ns)")

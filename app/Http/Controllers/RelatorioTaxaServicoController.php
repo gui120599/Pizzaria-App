@@ -27,6 +27,8 @@ class RelatorioTaxaServicoController extends Controller
             'porGarcom' => $service->porGarcom(),
             'porVenda' => $service->porVenda(),
             'atribuicao' => RelatorioTaxaServicoService::ATRIBUICOES[$service->atribuicao()],
+            'divisaoCozinhaDesde' => $service->divisaoCozinhaDesde(),
+            'percentualCozinha' => $service->percentualCozinha(),
             'geradoEm' => now(),
             'geradoPor' => $request->user()?->name ?? 'Sistema',
         ]);

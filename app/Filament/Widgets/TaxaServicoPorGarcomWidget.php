@@ -10,7 +10,8 @@ use Filament\Widgets\Concerns\InteractsWithPageFilters;
 use Filament\Widgets\TableWidget as BaseWidget;
 
 /**
- * Total da taxa de serviço de cada garçom. Dados calculados em PHP (rateio
+ * Total da taxa de serviço de cada garçom, com a divisão do líquido entre
+ * o garçom e a cozinha. Dados calculados em PHP (rateio
  * por rodada), então a tabela usa records() em vez de uma query Eloquent.
  */
 class TaxaServicoPorGarcomWidget extends BaseWidget
@@ -54,7 +55,14 @@ class TaxaServicoPorGarcomWidget extends BaseWidget
                     ->money('BRL')
                     ->color('danger'),
                 TextColumn::make('taxa_liquida')
-                    ->label('Líquido')
+                    ->label('Líquido total')
+                    ->money('BRL'),
+                TextColumn::make('parte_garcom')
+                    ->label('Garçom')
+                    ->money('BRL')
+                    ->weight('bold'),
+                TextColumn::make('parte_cozinha')
+                    ->label('Cozinha')
                     ->money('BRL')
                     ->weight('bold'),
             ]);
