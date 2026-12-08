@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Policies;
 
+use App\Enums\Ponto\StatusPeriodo;
 use App\Models\PontoPeriodo;
 use App\Models\User;
 use Illuminate\Auth\Access\HandlesAuthorization;
@@ -37,8 +38,9 @@ class PontoPeriodoPolicy
         return $user->can('fechar:ponto_periodo') && ! $pontoPeriodo->estaTravado();
     }
 
+    /** Só período aberto; repasses e correções são conferidos no PeriodosPonto::excluir(). */
     public function delete(User $user, PontoPeriodo $pontoPeriodo): bool
     {
-        return false;
+        return $user->can('fechar:ponto_periodo') && $pontoPeriodo->status === StatusPeriodo::Aberto;
     }
 }

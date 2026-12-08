@@ -138,7 +138,8 @@ class ApuracaoService
         $livre = $escala === null || $escala->tipo->semPrevisto();
         $escalaDia = $escala?->diaDe($dia);
         $folgaCompensatoria = $ajustes->contains('tipo', TipoAjuste::FolgaCompensatoria);
-        $trabalhaNaEscala = ! $livre && ! $feriado && ! $folgaCompensatoria && $escalaDia?->trabalha();
+        $ferias = $ajustes->contains('tipo', TipoAjuste::Ferias);
+        $trabalhaNaEscala = ! $livre && ! $feriado && ! $folgaCompensatoria && ! $ferias && $escalaDia?->trabalha();
 
         $previsto = $trabalhaNaEscala
             ? $escalaDia->minutosPrevistos() + ($reduzida ? $this->acrescimoNoturno($this->calcularNoturno($escalaDia->entradaEm($dia), $escalaDia->saidaEm($dia))) : 0)
@@ -162,6 +163,11 @@ class ApuracaoService
             'minutos_abonados' => 0,
             'inconsistencias' => [],
         ];
+
+        if ($efetivas->isEmpty() && $ferias) {
+            // Férias valem todos os dias corridos, inclusive folgas e feriados da escala.
+            return [...$resultado, 'situacao' => SituacaoDia::Ferias];
+        }
 
         if ($efetivas->isEmpty()) {
             return [...$resultado, ...$this->diaSemMarcacao($escala, $previsto, $feriado, $abonoDiaInteiro, $abonoMinutos)];

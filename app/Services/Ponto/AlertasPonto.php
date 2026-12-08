@@ -61,7 +61,7 @@ class AlertasPonto
             return 0;
         }
 
-        $dispensado = $this->marcacoes->ajustesAprovados($colaborador, $dia)->contains(fn ($ajuste): bool => in_array($ajuste->tipo, [TipoAjuste::FolgaCompensatoria, TipoAjuste::FaltaJustificada], true)
+        $dispensado = $this->marcacoes->ajustesAprovados($colaborador, $dia)->contains(fn ($ajuste): bool => in_array($ajuste->tipo, [TipoAjuste::FolgaCompensatoria, TipoAjuste::Ferias, TipoAjuste::FaltaJustificada], true)
             || ($ajuste->tipo === TipoAjuste::Abono && $ajuste->minutos === null));
 
         if ($dispensado || $this->marcacoes->efetivas($colaborador, $dia)->isNotEmpty()) {

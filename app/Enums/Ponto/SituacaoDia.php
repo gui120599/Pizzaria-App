@@ -19,6 +19,7 @@ enum SituacaoDia: string implements HasColor, HasIcon, HasLabel
     case Incompleto = 'incompleto';
     case Inconsistente = 'inconsistente';
     case Abonado = 'abonado';
+    case Ferias = 'ferias';
 
     public function getLabel(): string
     {
@@ -30,6 +31,7 @@ enum SituacaoDia: string implements HasColor, HasIcon, HasLabel
             self::Incompleto => 'Incompleto',
             self::Inconsistente => 'Inconsistente',
             self::Abonado => 'Abonado',
+            self::Ferias => 'Férias',
         };
     }
 
@@ -43,6 +45,7 @@ enum SituacaoDia: string implements HasColor, HasIcon, HasLabel
             self::Incompleto => 'warning',
             self::Inconsistente => 'warning',
             self::Abonado => 'info',
+            self::Ferias => 'primary',
         };
     }
 
@@ -56,6 +59,7 @@ enum SituacaoDia: string implements HasColor, HasIcon, HasLabel
             self::Incompleto => Heroicon::OutlinedExclamationTriangle,
             self::Inconsistente => Heroicon::OutlinedExclamationCircle,
             self::Abonado => Heroicon::OutlinedShieldCheck,
+            self::Ferias => Heroicon::OutlinedPaperAirplane,
         };
     }
 }

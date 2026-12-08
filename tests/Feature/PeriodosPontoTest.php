@@ -2,12 +2,23 @@
 
 namespace Tests\Feature;
 
+use App\Enums\Ponto\MotivoAjuste;
 use App\Enums\Ponto\PeriodicidadeRepasse;
+use App\Enums\Ponto\StatusAjuste;
+use App\Exceptions\PontoException;
+use App\Filament\Resources\PontoPeriodos\Pages\EditPontoPeriodo;
 use App\Models\Colaborador;
+use App\Models\Escala;
+use App\Models\PontoAjuste;
 use App\Models\PontoPeriodo;
+use App\Models\Repasse;
+use App\Models\User;
+use App\Services\Ponto\LancamentoPelaEscalaService;
 use App\Services\Ponto\PeriodosPonto;
+use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -60,5 +71,58 @@ class PeriodosPontoTest extends TestCase
 
         $this->assertNull($periodo);
         $this->assertSame(1, PontoPeriodo::count());
+    }
+
+    public function test_excluir_periodo_desfaz_as_correcoes_do_gestor_e_reabrir_traz_o_mesmo_periodo(): void
+    {
+        $this->travelTo('2026-10-08 12:00:00');
+        $gerente = User::factory()->gerente()->create(['name_first' => 'Gerente']);
+        $colaborador = Colaborador::factory()->comEscala(Escala::factory()->noitePizzaria()->create())
+            ->create(['data_admissao' => '2026-01-01', 'periodicidade_repasse' => PeriodicidadeRepasse::Mensal]);
+        $periodo = PontoPeriodo::factory()->entre('2026-09-01', '2026-09-30', PeriodicidadeRepasse::Mensal)->create();
+        app(LancamentoPelaEscalaService::class)->lancar($colaborador, Carbon::parse('2026-09-01'), Carbon::parse('2026-09-30'), MotivoAjuste::Outro, 'Lançado pela escala.', $gerente);
+        $pedidoAprovado = PontoAjuste::factory()->inclusao('2026-09-02 18:10')->aprovado()
+            ->create(['colaborador_id' => $colaborador->id, 'data_referencia' => '2026-09-02']);
+
+        $desfeitos = app(PeriodosPonto::class)->excluir($periodo, $gerente, desfazerCorrecoes: true, justificativa: 'Lançado antes de cadastrar o intervalo.');
+
+        $this->assertSoftDeleted($periodo);
+        $this->assertCount(21, $desfeitos[$colaborador->nome]);
+        $this->assertSame(0, PontoAjuste::query()->where('origem', 'gestor')->where('status', StatusAjuste::Aprovado)->count());
+        $this->assertSame(StatusAjuste::Aprovado, $pedidoAprovado->fresh()->status);
+
+        $reaberto = app(PeriodosPonto::class)->abrir(PeriodicidadeRepasse::Mensal, Carbon::parse('2026-09-15'));
+
+        $this->assertSame($periodo->id, $reaberto->id);
+        $this->assertFalse($reaberto->fresh()->trashed());
+    }
+
+    public function test_nao_exclui_periodo_com_repasse(): void
+    {
+        $periodo = PontoPeriodo::factory()->create();
+        Repasse::factory()->create(['ponto_periodo_id' => $periodo->id]);
+
+        try {
+            app(PeriodosPonto::class)->excluir($periodo, User::factory()->admin()->create(['name_first' => 'Admin']));
+            $this->fail('Excluiu período com repasse.');
+        } catch (PontoException) {
+        }
+
+        $this->assertNotSoftDeleted($periodo);
+    }
+
+    public function test_gestor_exclui_periodo_pela_tela(): void
+    {
+        $periodo = PontoPeriodo::factory()->create();
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
+        $this->actingAs(User::factory()->admin()->create(['name_first' => 'Admin']));
+
+        Livewire::test(EditPontoPeriodo::class, ['record' => $periodo->id])
+            ->callAction('excluir', ['desfazer_correcoes' => false])
+            ->assertHasNoActionErrors()
+            ->assertNotified('Período excluído')
+            ->assertRedirect();
+
+        $this->assertSoftDeleted($periodo);
     }
 }

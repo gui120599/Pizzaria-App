@@ -17,6 +17,7 @@ enum TipoAjuste: string implements HasColor, HasIcon, HasLabel
     case Abono = 'abono';
     case FolgaCompensatoria = 'folga_compensatoria';
     case FaltaJustificada = 'falta_justificada';
+    case Ferias = 'ferias';
 
     public function getLabel(): string
     {
@@ -26,6 +27,7 @@ enum TipoAjuste: string implements HasColor, HasIcon, HasLabel
             self::Abono => 'Abono',
             self::FolgaCompensatoria => 'Folga compensatória',
             self::FaltaJustificada => 'Falta justificada',
+            self::Ferias => 'Férias',
         };
     }
 
@@ -37,6 +39,7 @@ enum TipoAjuste: string implements HasColor, HasIcon, HasLabel
             self::Abono => 'info',
             self::FolgaCompensatoria => 'warning',
             self::FaltaJustificada => 'gray',
+            self::Ferias => 'primary',
         };
     }
 
@@ -48,6 +51,7 @@ enum TipoAjuste: string implements HasColor, HasIcon, HasLabel
             self::Abono => Heroicon::OutlinedShieldCheck,
             self::FolgaCompensatoria => Heroicon::OutlinedSun,
             self::FaltaJustificada => Heroicon::OutlinedDocumentCheck,
+            self::Ferias => Heroicon::OutlinedPaperAirplane,
         };
     }
 }

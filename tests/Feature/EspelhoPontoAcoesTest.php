@@ -10,6 +10,7 @@ use App\Filament\Garcom\Pages\MeuEspelho;
 use App\Filament\Pages\EspelhoPonto;
 use App\Models\Colaborador;
 use App\Models\PontoAjuste;
+use App\Models\PontoPeriodo;
 use App\Models\User;
 use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
@@ -65,6 +66,43 @@ class EspelhoPontoAcoesTest extends TestCase
             ->assertNotified('Dia lançado');
 
         $this->assertSame(4, PontoAjuste::query()->where('tipo', TipoAjuste::Inclusao)->count());
+    }
+
+    public function test_gestor_lanca_o_periodo_pela_escala(): void
+    {
+        PontoPeriodo::factory()->entre('2026-10-05', '2026-10-11')->create();
+
+        $this->espelhoDoGerente()
+            ->callAction('lancarPelaEscala', [
+                'colaboradores' => [$this->colaborador->id],
+                'de' => '2026-10-05',
+                'ate' => '2026-10-08',
+                'motivo' => MotivoAjuste::Outro->value,
+                'justificativa' => 'Ponto retroativo lançado pela escala.',
+            ])
+            ->assertHasNoErrors()
+            ->assertNotified('2 dia(s) lançado(s) pela escala');
+
+        $this->assertSame(8, PontoAjuste::query()->where('tipo', TipoAjuste::Inclusao)->count());
+    }
+
+    public function test_gestor_desfaz_as_correcoes_do_periodo_e_o_historico_fica(): void
+    {
+        PontoPeriodo::factory()->entre('2026-10-05', '2026-10-11')->create();
+        PontoAjuste::factory()->doGestor()->inclusao('2026-10-07 17:30:00')
+            ->create(['colaborador_id' => $this->colaborador->id, 'data_referencia' => '2026-10-07']);
+
+        $this->espelhoDoGerente()
+            ->callAction('desfazerCorrecoesEmLote', [
+                'colaboradores' => [$this->colaborador->id],
+                'de' => '2026-10-05',
+                'ate' => '2026-10-11',
+                'justificativa' => 'Lançado antes de cadastrar o intervalo.',
+            ])
+            ->assertHasNoErrors()
+            ->assertNotified('Correções desfeitas em 1 dia(s)');
+
+        $this->assertSame(StatusAjuste::Desfeito, PontoAjuste::query()->sole()->status);
     }
 
     public function test_colaborador_da_ciencia_e_pede_ajuste_pelo_modal_do_dia(): void

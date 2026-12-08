@@ -7,6 +7,7 @@ use App\Enums\Ponto\StatusPeriodo;
 use App\Exceptions\PontoException;
 use App\Models\Colaborador;
 use App\Models\PontoPeriodo;
+use App\Models\User;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
@@ -86,7 +87,11 @@ class PeriodosPonto
         return $criados;
     }
 
-    /** Cria (se não existir) o período da periodicidade que contém o dia. Null se sobrepuser outro já cadastrado. */
+    /**
+     * Cria (se não existir) o período da periodicidade que contém o dia. Null
+     * se sobrepuser outro já cadastrado. Um período excluído com as mesmas
+     * datas volta (o unique de periodicidade + início não deixa criar outro).
+     */
     public function abrir(PeriodicidadeRepasse $periodicidade, CarbonInterface $dia): ?PontoPeriodo
     {
         [$inicio, $fim] = $this->limites($periodicidade, $dia);
@@ -97,6 +102,10 @@ class PeriodosPonto
                 ->whereDate('data_inicio', $inicio->toDateString())
                 ->lockForUpdate()
                 ->first();
+
+            if ($existente?->trashed()) {
+                $existente->restore();
+            }
 
             if ($existente !== null) {
                 return $existente;
@@ -119,6 +128,48 @@ class PeriodosPonto
                 'data_pagamento' => $fim->addDays((int) config('ponto.dias_para_pagamento', 5))->toDateString(),
                 'status' => StatusPeriodo::Aberto,
             ]);
+        });
+    }
+
+    /**
+     * Exclui (soft delete, com auditoria) um período aberto e sem repasses.
+     * Marcações, correções e dias apurados ficam; com $desfazerCorrecoes, as
+     * correções do gestor nos dias do período são desfeitas antes.
+     *
+     * @return array<string, list<string>> por nome do colaborador, os dias desfeitos (Y-m-d)
+     *
+     * @throws PontoException período travado, com repasse, ou correção que o gestor não pode desfazer
+     */
+    public function excluir(PontoPeriodo $periodo, User $gestor, bool $desfazerCorrecoes = false, string $justificativa = ''): array
+    {
+        if ($periodo->status !== StatusPeriodo::Aberto) {
+            throw new PontoException("O período {$periodo->rotulo()} está {$this->descricaoStatus($periodo->status)}. Só período aberto pode ser excluído.");
+        }
+
+        if ($periodo->repasses()->withTrashed()->exists()) {
+            throw new PontoException("O período {$periodo->rotulo()} já tem repasses e não pode ser excluído.");
+        }
+
+        // Tudo ou nada: se uma correção não puder ser desfeita, o período fica.
+        return DB::transaction(function () use ($periodo, $gestor, $desfazerCorrecoes, $justificativa): array {
+            $desfeitos = [];
+
+            if ($desfazerCorrecoes) {
+                // Resolvido aqui: o CorrecaoPontoService depende deste serviço.
+                $correcao = app(CorrecaoPontoService::class);
+
+                foreach (Colaborador::query()->doPeriodo($periodo)->orderBy('nome')->get() as $colaborador) {
+                    $dias = $correcao->desfazerCorrecoesDoGestor($colaborador, $periodo->data_inicio, $periodo->data_fim, $justificativa, $gestor);
+
+                    if ($dias !== []) {
+                        $desfeitos[$colaborador->nome] = $dias;
+                    }
+                }
+            }
+
+            $periodo->delete();
+
+            return $desfeitos;
         });
     }
 
