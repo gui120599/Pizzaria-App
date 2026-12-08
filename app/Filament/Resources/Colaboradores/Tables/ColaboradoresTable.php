@@ -53,6 +53,15 @@ class ColaboradoresTable
                     ->trueIcon('heroicon-o-play-circle')
                     ->falseIcon('heroicon-o-minus')
                     ->alignCenter(),
+                IconColumn::make('rostos_exists')
+                    ->label('Rosto')
+                    ->exists('rostos')
+                    ->boolean()
+                    ->trueIcon('heroicon-o-face-smile')
+                    ->falseIcon('heroicon-o-minus')
+                    ->tooltip(fn (Colaborador $record): string => $record->rostos_exists ? 'Registra o ponto pelo rosto' : 'Sem rosto cadastrado')
+                    ->alignCenter()
+                    ->toggleable(),
                 TextColumn::make('data_desligamento')
                     ->label('Situação')
                     ->state(fn (Colaborador $record): string => match (true) {

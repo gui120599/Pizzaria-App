@@ -138,4 +138,25 @@ return [
         'expira_identificacao_s' => (int) env('PONTO_QUIOSQUE_EXPIRA_S', 30),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Registrar ponto no admin (rosto ou código)
+    |--------------------------------------------------------------------------
+    |
+    | O navegador calcula a assinatura do rosto (128 números) e o servidor
+    | compara com as amostras cadastradas pela distância euclidiana: abaixo
+    | do "limiar" é a mesma pessoa. Se dois colaboradores ficarem a menos de
+    | "margem" um do outro, a tela pede o código. "exigir_piscada" só aceita o
+    | rosto depois de uma piscada (dificulta usar a foto de outra pessoa).
+    |
+    */
+
+    'facial' => [
+        'limiar' => (float) env('PONTO_FACIAL_LIMIAR', 0.5),
+        'margem' => (float) env('PONTO_FACIAL_MARGEM', 0.06),
+        'amostras' => (int) env('PONTO_FACIAL_AMOSTRAS', 3),
+        'exigir_piscada' => (bool) env('PONTO_FACIAL_EXIGIR_PISCADA', true),
+        'exigir_selfie' => (bool) env('PONTO_FACIAL_EXIGIR_SELFIE', true),
+    ],
+
 ];

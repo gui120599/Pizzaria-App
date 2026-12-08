@@ -127,6 +127,12 @@ class Colaborador extends Model
         return $this->hasMany(ColaboradorEscala::class, 'colaborador_id')->orderByDesc('vigente_desde');
     }
 
+    /** Amostras da assinatura facial (ponto pelo rosto). */
+    public function rostos(): HasMany
+    {
+        return $this->hasMany(ColaboradorRosto::class, 'colaborador_id');
+    }
+
     public function marcacoes(): HasMany
     {
         return $this->hasMany(PontoMarcacao::class, 'colaborador_id');

@@ -14,6 +14,7 @@ enum OrigemMarcacao: string implements HasColor, HasIcon, HasLabel
 {
     case App = 'app';
     case Quiosque = 'quiosque';
+    case Facial = 'facial';
     case ManualGestor = 'manual_gestor';
     case Importacao = 'importacao';
 
@@ -22,6 +23,7 @@ enum OrigemMarcacao: string implements HasColor, HasIcon, HasLabel
         return match ($this) {
             self::App => 'Celular (app)',
             self::Quiosque => 'Quiosque',
+            self::Facial => 'Reconhecimento facial',
             self::ManualGestor => 'Manual (gestor)',
             self::Importacao => 'Importação',
         };
@@ -32,6 +34,7 @@ enum OrigemMarcacao: string implements HasColor, HasIcon, HasLabel
         return match ($this) {
             self::App => 'primary',
             self::Quiosque => 'info',
+            self::Facial => 'success',
             self::ManualGestor => 'warning',
             self::Importacao => 'gray',
         };
@@ -42,6 +45,7 @@ enum OrigemMarcacao: string implements HasColor, HasIcon, HasLabel
         return match ($this) {
             self::App => Heroicon::OutlinedDevicePhoneMobile,
             self::Quiosque => Heroicon::OutlinedComputerDesktop,
+            self::Facial => Heroicon::OutlinedFaceSmile,
             self::ManualGestor => Heroicon::OutlinedPencilSquare,
             self::Importacao => Heroicon::OutlinedArrowUpTray,
         };
