@@ -7,9 +7,13 @@ use App\Exceptions\PontoException;
 use App\Filament\Pages\EspelhoPonto;
 use App\Filament\Resources\PontoPeriodos\PontoPeriodoResource;
 use App\Services\Ponto\FechamentoPeriodoService;
+use App\Services\Ponto\PeriodosPonto;
 use Filament\Actions\Action;
+use Filament\Forms\Components\Textarea;
+use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\EditRecord;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Support\Icons\Heroicon;
 
 class EditPontoPeriodo extends EditRecord
@@ -69,6 +73,38 @@ class EditPontoPeriodo extends EditRecord
 
                     Notification::make()->title('Período reaberto')->success()->send();
                     $this->refreshFormData(['status']);
+                }),
+            Action::make('excluir')
+                ->label('Excluir período')
+                ->icon(Heroicon::OutlinedTrash)
+                ->color('danger')
+                ->authorize('delete', $this->record)
+                ->modalHeading(fn (): string => "Excluir o período {$this->record->rotulo()}?")
+                ->modalDescription('Só período aberto e sem repasses. Batidas reais nunca são apagadas. Se abrir de novo um período com as mesmas datas, este volta.')
+                ->modalSubmitActionLabel('Excluir')
+                ->schema([
+                    Toggle::make('desfazer_correcoes')->label('Desfazer também as correções do gestor nos dias do período')
+                        ->helperText('Lançamentos pela escala, dias completos, inclusões e abonos ficam no histórico como desfeitos.')
+                        ->default(true)->live(),
+                    Textarea::make('justificativa')->label('Justificativa')->rows(2)->minLength(10)
+                        ->required(fn (Get $get): bool => (bool) $get('desfazer_correcoes'))
+                        ->visible(fn (Get $get): bool => (bool) $get('desfazer_correcoes')),
+                ])
+                ->action(function (array $data, PeriodosPonto $periodos, Action $action): void {
+                    try {
+                        $desfeitos = $periodos->excluir($this->record, auth()->user(), (bool) ($data['desfazer_correcoes'] ?? false), (string) ($data['justificativa'] ?? ''));
+                    } catch (PontoException $e) {
+                        Notification::make()->title('Período não excluído')->body($e->getMessage())->danger()->persistent()->send();
+                        $action->halt();
+                    }
+
+                    Notification::make()
+                        ->title('Período excluído')
+                        ->body($desfeitos === [] ? null : collect($desfeitos)->map(fn (array $dias, string $nome): string => "{$nome}: correções desfeitas em ".count($dias).' dia(s)')->implode("\n"))
+                        ->success()
+                        ->send();
+
+                    $this->redirect(PontoPeriodoResource::getUrl('index'));
                 }),
             Action::make('aprovarConferidos')
                 ->label('Aprovar repasses conferidos')

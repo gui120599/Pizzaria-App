@@ -264,7 +264,7 @@ class PontoService
             TipoAjuste::Inclusao => ['data_hora' => $this->validarHorario($colaborador, $dia, $dados['data_hora'] ?? null)],
             TipoAjuste::Desconsideracao => ['ponto_marcacao_id' => $this->validarMarcacaoDoDia($colaborador, $dia, $dados['ponto_marcacao_id'] ?? null)->id],
             TipoAjuste::Abono => ['minutos' => $this->validarMinutos($dados['minutos'] ?? null)],
-            TipoAjuste::FolgaCompensatoria, TipoAjuste::FaltaJustificada => [],
+            TipoAjuste::FolgaCompensatoria, TipoAjuste::FaltaJustificada, TipoAjuste::Ferias => [],
         };
     }
 

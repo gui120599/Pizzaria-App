@@ -9,6 +9,7 @@ use App\Models\PontoMarcacao;
 use App\Models\PontoPeriodo;
 use App\Services\Ponto\CorrecaoPontoService;
 use App\Services\Ponto\EspelhoPontoService;
+use App\Services\Ponto\LancamentoPelaEscalaService;
 use App\Services\Ponto\PermissoesPonto;
 use App\Support\DiaOperacional;
 use BackedEnum;
@@ -147,8 +148,100 @@ class EspelhoPonto extends Page
                 ->color('gray')
                 ->visible(fn (): bool => $this->periodoAtual !== null)
                 ->action(fn (): StreamedResponse => $this->exportarCsv()),
+            $this->lancarPelaEscalaAction(),
+            $this->lancarFeriasAction(),
+            $this->desfazerCorrecoesEmLoteAction(),
             $this->abonarEmLoteAction(),
         ];
+    }
+
+    public function lancarFeriasAction(): Action
+    {
+        return Action::make('lancarFerias')
+            ->label('Lançar férias')
+            ->icon(Heroicon::OutlinedPaperAirplane)
+            ->color('gray')
+            ->visible(fn (): bool => $this->periodoAtual !== null && (Auth::user()?->can('corrigir:ponto') ?? false))
+            ->modalDescription('Marca os dias corridos como Férias (inclusive folgas e feriados): a jornada prevista zera e o dia não vira falta. Pode cruzar períodos e ser lançada antes, para férias marcadas. Dia com batida ou outra correção fica de fora: desfaça antes. O colaborador recebe um aviso só.')
+            ->modalSubmitActionLabel('Lançar férias')
+            ->schema([
+                Select::make('colaborador')->label('Colaborador')->required()
+                    ->options(fn (): array => $this->colaboradores->pluck('nome', 'id')->all()),
+                DatePicker::make('de')->label('Primeiro dia')->native(false)->displayFormat('d/m/Y')->required(),
+                DatePicker::make('ate')->label('Último dia')->native(false)->displayFormat('d/m/Y')->required()->afterOrEqual('de'),
+                Textarea::make('justificativa')->label('Justificativa')->required()->minLength(10)->rows(2)
+                    ->default('Férias do colaborador.')
+                    ->helperText('Ex.: período aquisitivo ou aviso de férias. Fica no histórico e o colaborador é avisado.'),
+            ])
+            ->action(function (array $data, CorrecaoPontoService $correcao, Action $action): void {
+                $colaborador = Colaborador::query()->findOrFail($data['colaborador']);
+
+                try {
+                    $resultado = $correcao->lancarFerias($colaborador, Carbon::parse($data['de']), Carbon::parse($data['ate']), $data['justificativa'], Auth::user());
+                } catch (PontoException $e) {
+                    Notification::make()->title('Férias não lançadas')->body($e->getMessage())->danger()->send();
+                    $action->halt();
+                }
+
+                $pulados = collect($resultado['pulados'])
+                    ->groupBy(fn (string $motivo): string => $motivo, preserveKeys: true)
+                    ->map(fn ($dias, string $motivo): string => ucfirst($motivo).': '.$dias->keys()->map(fn (string $data): string => Carbon::parse($data)->format('d/m'))->implode(', '))
+                    ->values();
+
+                Notification::make()
+                    ->title(count($resultado['lancados'])." dia(s) de férias lançado(s) para {$colaborador->nome}")
+                    ->body($pulados->isEmpty() ? null : $pulados->implode("\n"))
+                    ->color($pulados->isEmpty() ? 'success' : 'warning')
+                    ->persistent($pulados->isNotEmpty())
+                    ->send();
+
+                unset($this->grade);
+            });
+    }
+
+    public function desfazerCorrecoesEmLoteAction(): Action
+    {
+        return Action::make('desfazerCorrecoesEmLote')
+            ->label('Desfazer correções')
+            ->icon(Heroicon::OutlinedArrowUturnLeft)
+            ->color('danger')
+            ->visible(fn (): bool => $this->periodoAtual?->estaTravado() === false && (Auth::user()?->can('corrigir:ponto') ?? false))
+            ->modalDescription('Desfaz todas as correções feitas pelo gestor nos dias escolhidos (lançamentos pela escala, dias completos, inclusões, abonos). Nada é apagado: fica no histórico como desfeito, com quem, quando e por quê. Batidas reais e pedidos do colaborador já aprovados não mudam. Quem for você mesmo fica de fora.')
+            ->modalSubmitActionLabel('Desfazer')
+            ->schema([
+                Select::make('colaboradores')->label('Colaboradores')->multiple()->required()
+                    ->options(fn (): array => $this->colaboradores->pluck('nome', 'id')->all())
+                    ->default(fn (): array => $this->colaboradores->modelKeys()),
+                DatePicker::make('de')->label('De')->native(false)->displayFormat('d/m/Y')->required()
+                    ->default(fn () => $this->periodoAtual?->data_inicio)
+                    ->minDate(fn () => $this->periodoAtual?->data_inicio)->maxDate(fn () => $this->periodoAtual?->data_fim),
+                DatePicker::make('ate')->label('Até')->native(false)->displayFormat('d/m/Y')->required()->afterOrEqual('de')
+                    ->default(fn () => $this->periodoAtual?->data_fim)
+                    ->minDate(fn () => $this->periodoAtual?->data_inicio)->maxDate(fn () => $this->periodoAtual?->data_fim),
+                Textarea::make('justificativa')->label('Justificativa')->required()->minLength(10)->rows(2)
+                    ->helperText('Fica no histórico de cada correção desfeita e o colaborador é avisado.'),
+            ])
+            ->action(function (array $data, CorrecaoPontoService $correcao): void {
+                $desfeitos = 0;
+                $recusados = [];
+
+                foreach (Colaborador::query()->whereKey($data['colaboradores'])->orderBy('nome')->get() as $colaborador) {
+                    try {
+                        $desfeitos += count($correcao->desfazerCorrecoesDoGestor($colaborador, Carbon::parse($data['de']), Carbon::parse($data['ate']), $data['justificativa'], Auth::user()));
+                    } catch (PontoException $e) {
+                        $recusados[] = "{$colaborador->nome}: {$e->getMessage()}";
+                    }
+                }
+
+                Notification::make()
+                    ->title("Correções desfeitas em {$desfeitos} dia(s)")
+                    ->body($recusados === [] ? null : implode("\n", $recusados))
+                    ->color($recusados === [] ? 'success' : 'warning')
+                    ->persistent($recusados !== [])
+                    ->send();
+
+                unset($this->grade);
+            });
     }
 
     public function diaAction(): Action
@@ -288,6 +381,94 @@ class EspelhoPonto extends Page
     }
 
     /** Folga/abono para vários colaboradores e dias de uma vez (ex.: loja fechada). */
+    public function lancarPelaEscalaAction(): Action
+    {
+        return Action::make('lancarPelaEscala')
+            ->label('Lançar pela escala')
+            ->icon(Heroicon::OutlinedCalendarDays)
+            ->color('gray')
+            ->visible(fn (): bool => $this->periodoAtual?->estaTravado() === false && (Auth::user()?->can('corrigir:ponto') ?? false))
+            ->modalDescription('Para cada dia de trabalho da escala, lança a entrada e a saída previstas (com o intervalo da escala no meio do turno). Pula folgas, dias que já têm batida ou correção, e vai só até ontem. Quem for você mesmo fica de fora. Cada colaborador recebe um aviso só.')
+            ->modalSubmitActionLabel('Lançar')
+            ->schema([
+                Select::make('colaboradores')->label('Colaboradores')->multiple()->required()
+                    ->options(fn (): array => $this->colaboradores->pluck('nome', 'id')->all())
+                    ->default(fn (): array => $this->colaboradores->modelKeys()),
+                DatePicker::make('de')->label('De')->native(false)->displayFormat('d/m/Y')->required()
+                    ->default(fn () => $this->periodoAtual?->data_inicio)
+                    ->minDate(fn () => $this->periodoAtual?->data_inicio)->maxDate(fn () => $this->periodoAtual?->data_fim),
+                DatePicker::make('ate')->label('Até')->native(false)->displayFormat('d/m/Y')->required()->afterOrEqual('de')
+                    ->default(fn () => $this->periodoAtual?->data_fim->min(DiaOperacional::de(now())->subDay()))
+                    ->minDate(fn () => $this->periodoAtual?->data_inicio)->maxDate(fn () => $this->periodoAtual?->data_fim),
+                Toggle::make('incluir_feriados')->label('Lançar também nos feriados')
+                    ->helperText('Feriado trabalhado conta como hora extra 100%. Desligado, o dia fica como feriado.'),
+                Select::make('motivo')->label('Motivo')->options(MotivoAjuste::class)->default(MotivoAjuste::Outro->value)->required(),
+                Textarea::make('justificativa')->label('Justificativa')->required()->minLength(10)->rows(2)
+                    ->default('Ponto retroativo lançado pelos horários da escala: o sistema ainda não registrava as batidas.')
+                    ->helperText('Fica no histórico de cada dia e o colaborador é avisado.'),
+            ])
+            ->action(function (array $data, LancamentoPelaEscalaService $lancamento): void {
+                $lancados = 0;
+                $avisos = [];
+
+                foreach (Colaborador::query()->whereKey($data['colaboradores'])->orderBy('nome')->get() as $colaborador) {
+                    try {
+                        $resultado = $lancamento->lancar(
+                            $colaborador,
+                            Carbon::parse($data['de']),
+                            Carbon::parse($data['ate']),
+                            $this->motivo($data),
+                            $data['justificativa'],
+                            Auth::user(),
+                            (bool) ($data['incluir_feriados'] ?? false),
+                        );
+                    } catch (PontoException $e) {
+                        $avisos[] = "{$colaborador->nome}: {$e->getMessage()}";
+
+                        continue;
+                    }
+
+                    $lancados += count($resultado['lancados']);
+                    $avisos = [...$avisos, ...$this->resumoDoLancamento($colaborador, $resultado)];
+                }
+
+                Notification::make()
+                    ->title("{$lancados} dia(s) lançado(s) pela escala")
+                    ->body($avisos === [] ? null : implode("\n", array_slice($avisos, 0, 15)))
+                    ->color($avisos === [] ? 'success' : 'warning')
+                    ->persistent($avisos !== [])
+                    ->send();
+
+                unset($this->grade);
+            });
+    }
+
+    /**
+     * Linhas do aviso final: dias recusados e dias pulados por motivo (folga fica de fora, é o esperado).
+     *
+     * @param  array{lancados: list<string>, pulados: array<string, string>, recusados: array<string, string>}  $resultado
+     * @return list<string>
+     */
+    private function resumoDoLancamento(Colaborador $colaborador, array $resultado): array
+    {
+        $linhas = [];
+
+        foreach ($resultado['recusados'] as $data => $mensagem) {
+            $linhas[] = "{$colaborador->nome} ".Carbon::parse($data)->format('d/m').": {$mensagem}";
+        }
+
+        $pulados = collect($resultado['pulados'])
+            ->reject(fn (string $motivo): bool => in_array($motivo, [LancamentoPelaEscalaService::PULO_FOLGA, LancamentoPelaEscalaService::PULO_FERIAS], true))
+            ->groupBy(fn (string $motivo): string => $motivo, preserveKeys: true);
+
+        foreach ($pulados as $motivo => $dias) {
+            $datas = $dias->keys()->map(fn (string $data): string => Carbon::parse($data)->format('d/m'))->implode(', ');
+            $linhas[] = "{$colaborador->nome} — {$motivo}: {$datas}";
+        }
+
+        return $linhas;
+    }
+
     public function abonarEmLoteAction(): Action
     {
         return Action::make('abonarEmLote')

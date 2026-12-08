@@ -11,6 +11,7 @@ use App\Models\Colaborador;
 use App\Models\PontoAjuste;
 use App\Models\PontoMarcacao;
 use App\Models\User;
+use App\Notifications\Ponto\PontoCorrigidoEmLoteNotification;
 use App\Notifications\Ponto\PontoCorrigidoNotification;
 use App\Support\DiaOperacional;
 use Carbon\CarbonImmutable;
@@ -96,7 +97,7 @@ class CorrecaoPontoService
      * @param  array<int, string>  $horarios  "H:i" dentro do dia operacional (antes da virada = dia seguinte)
      * @return Collection<int, PontoAjuste>
      */
-    public function lancarDia(Colaborador $colaborador, CarbonInterface $dia, array $horarios, MotivoAjuste $motivo, string $justificativa, User $gestor, bool $desconsiderarExistentes = false): Collection
+    public function lancarDia(Colaborador $colaborador, CarbonInterface $dia, array $horarios, MotivoAjuste $motivo, string $justificativa, User $gestor, bool $desconsiderarExistentes = false, bool $notificar = true): Collection
     {
         $dia = CarbonImmutable::instance($dia)->startOfDay();
 
@@ -104,7 +105,7 @@ class CorrecaoPontoService
             throw new PontoException('Informe os horários em pares (entrada e saída), por exemplo 4 horários com intervalo.');
         }
 
-        return $this->corrigir($colaborador, $dia, $justificativa, $gestor, 'lançou o dia completo', function (string $lote) use ($colaborador, $dia, $horarios, $motivo, $justificativa, $gestor, $desconsiderarExistentes): Collection {
+        return $this->corrigir($colaborador, $dia, $justificativa, $gestor, 'lançou o dia completo', notificar: $notificar, criarAjustes: function (string $lote) use ($colaborador, $dia, $horarios, $motivo, $justificativa, $gestor, $desconsiderarExistentes): Collection {
             $momentos = collect($horarios)
                 ->map(fn (string $hora): CarbonImmutable => $this->ponto->validarHorario($colaborador, $dia, DiaOperacional::momentoNoDia($dia, $hora)))
                 ->sortBy(fn (CarbonImmutable $momento): int => $momento->getTimestamp())
@@ -150,7 +151,7 @@ class CorrecaoPontoService
      *
      * @return Collection<int, PontoAjuste>
      */
-    public function desfazerCorrecao(string $loteUuid, string $justificativa, User $gestor): Collection
+    public function desfazerCorrecao(string $loteUuid, string $justificativa, User $gestor, bool $notificar = true): Collection
     {
         $primeiro = PontoAjuste::query()->doLote($loteUuid)->aprovados()->first();
 
@@ -161,7 +162,7 @@ class CorrecaoPontoService
         $colaborador = $primeiro->colaborador;
         $dia = CarbonImmutable::instance($primeiro->data_referencia);
 
-        return $this->corrigir($colaborador, $dia, $justificativa, $gestor, 'desfez uma correção', function () use ($loteUuid, $justificativa, $gestor): Collection {
+        return $this->corrigir($colaborador, $dia, $justificativa, $gestor, 'desfez uma correção', notificar: $notificar, criarAjustes: function () use ($loteUuid, $justificativa, $gestor): Collection {
             $ajustes = PontoAjuste::query()->doLote($loteUuid)->aprovados()->lockForUpdate()->get();
 
             if ($ajustes->isEmpty()) {
@@ -177,6 +178,94 @@ class CorrecaoPontoService
 
             return $ajustes;
         });
+    }
+
+    /**
+     * Férias de $de a $ate (dias corridos, inclusive folgas e feriados): um
+     * ajuste "férias" por dia, que zera a jornada prevista e aparece como
+     * Férias na folha. Dia com batida ou outra correção fica de fora (desfaça
+     * antes). Pode ser lançada antes, para férias marcadas. Um aviso só.
+     *
+     * @return array{lancados: list<string>, pulados: array<string, string>} datas Y-m-d
+     *
+     * @throws PontoException sem permissão ou próprio ponto
+     */
+    public function lancarFerias(Colaborador $colaborador, CarbonInterface $de, CarbonInterface $ate, string $justificativa, User $gestor): array
+    {
+        $this->permissoes->garantirCorrecao($gestor, $colaborador);
+
+        $resultado = ['lancados' => [], 'pulados' => []];
+
+        for ($dia = CarbonImmutable::instance($de)->startOfDay(); $dia->lte(CarbonImmutable::instance($ate)->startOfDay()); $dia = $dia->addDay()) {
+            $data = $dia->toDateString();
+            $ajustes = $this->marcacoes->ajustesAprovados($colaborador, $dia);
+
+            $pulo = match (true) {
+                ! $colaborador->estaAtivoEm($dia) => 'fora do período de contrato',
+                $ajustes->contains('tipo', TipoAjuste::Ferias) => 'já estava de férias',
+                $ajustes->isNotEmpty() || $this->marcacoes->efetivas($colaborador, $dia)->isNotEmpty() => 'tem batida ou correção (desfaça antes)',
+                default => null,
+            };
+
+            if ($pulo !== null) {
+                $resultado['pulados'][$data] = $pulo;
+
+                continue;
+            }
+
+            try {
+                $this->corrigir($colaborador, $dia, $justificativa, $gestor, 'lançou férias', notificar: false, criarAjustes: fn (string $lote): Collection => collect([
+                    $this->novoAjuste($colaborador, $dia, TipoAjuste::Ferias, MotivoAjuste::Acordo, $justificativa, $gestor, $lote, []),
+                ]));
+                $resultado['lancados'][] = $data;
+            } catch (PontoException $e) {
+                $resultado['pulados'][$data] = $e->getMessage();
+            }
+        }
+
+        if ($resultado['lancados'] !== []) {
+            $colaborador->user?->notify(new PontoCorrigidoEmLoteNotification($colaborador, $resultado['lancados'], $gestor, 'lançou férias em'));
+        }
+
+        return $resultado;
+    }
+
+    /**
+     * Desfaz de uma vez todas as correções do gestor (lote a lote) num
+     * intervalo de dias, para lançar de novo. Pedidos do colaborador já
+     * aprovados ficam como estão. O colaborador recebe um aviso só.
+     *
+     * @return list<string> dias (Y-m-d) que tinham correção e foram desfeitos
+     *
+     * @throws PontoException sem permissão, próprio ponto ou período travado
+     */
+    public function desfazerCorrecoesDoGestor(Colaborador $colaborador, CarbonInterface $de, CarbonInterface $ate, string $justificativa, User $gestor): array
+    {
+        $this->permissoes->garantirCorrecao($gestor, $colaborador);
+
+        $lotes = PontoAjuste::query()
+            ->aprovados()
+            ->where('colaborador_id', $colaborador->id)
+            ->where('origem', OrigemAjuste::Gestor)
+            ->whereDate('data_referencia', '>=', $de->toDateString())
+            ->whereDate('data_referencia', '<=', $ate->toDateString())
+            ->orderBy('data_referencia')
+            ->get(['lote_uuid', 'data_referencia']);
+
+        $dias = [];
+
+        foreach ($lotes->unique('lote_uuid') as $ajuste) {
+            $this->desfazerCorrecao($ajuste->lote_uuid, $justificativa, $gestor, notificar: false);
+            $dias[] = $ajuste->data_referencia->toDateString();
+        }
+
+        $dias = array_values(array_unique($dias));
+
+        if ($dias !== []) {
+            $colaborador->user?->notify(new PontoCorrigidoEmLoteNotification($colaborador, $dias, $gestor, 'desfez as correções de'));
+        }
+
+        return $dias;
     }
 
     /**
@@ -221,7 +310,7 @@ class CorrecaoPontoService
      *
      * @throws PontoException
      */
-    private function corrigir(Colaborador $colaborador, CarbonInterface $dia, string $justificativa, User $gestor, string $acao, Closure $criarAjustes): Collection
+    private function corrigir(Colaborador $colaborador, CarbonInterface $dia, string $justificativa, User $gestor, string $acao, Closure $criarAjustes, bool $notificar = true): Collection
     {
         $dia = CarbonImmutable::instance($dia)->startOfDay();
 
@@ -241,6 +330,10 @@ class CorrecaoPontoService
         });
 
         $this->apuracao->apurarDia($colaborador, $dia);
+
+        if (! $notificar) {
+            return $ajustes;
+        }
 
         $colaborador->user?->notify(new PontoCorrigidoNotification(
             $colaborador,

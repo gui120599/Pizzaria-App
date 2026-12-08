@@ -121,6 +121,7 @@ class EspelhoPontoService
             SituacaoDia::Feriado => $dia->minutos_trabalhados > 0 ? self::horas($dia->minutos_trabalhados) : 'Feriado',
             SituacaoDia::Falta => 'Falta',
             SituacaoDia::Abonado => 'Abono',
+            SituacaoDia::Ferias => 'Férias',
             default => self::horas($dia->minutos_trabalhados),
         };
     }
