@@ -36,6 +36,7 @@ class Colaborador extends Model
         'user_id',
         'nome',
         'cpf',
+        'ctps',
         'cargo',
         'setor',
         'vinculo',

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Colaborador;
+use App\Models\Empresa;
 use App\Models\PontoPeriodo;
 use App\Models\Repasse;
 use App\Services\Ponto\EspelhoPontoService;
@@ -37,9 +38,16 @@ class PontoImpressaoController extends Controller
 
         abort_if($colaboradores->isEmpty(), 403);
 
+        $grade = $espelho->grade($periodo, $colaboradores);
+
         return view('relatorios.ponto-espelho', [
             'periodo' => $periodo,
-            'grade' => $espelho->grade($periodo, $colaboradores),
+            'empresa' => Empresa::query()->first(),
+            'folhas' => collect($grade['linhas'])->map(fn (array $linha): array => [
+                ...$linha,
+                'dias' => $espelho->folhaIndividual($linha['colaborador'], $linha['celulas']),
+                'jornada' => $espelho->jornadaDaEscala($linha['colaborador'], $periodo),
+            ]),
         ]);
     }
 }

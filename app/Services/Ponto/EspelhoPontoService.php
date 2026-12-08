@@ -5,6 +5,7 @@ namespace App\Services\Ponto;
 use App\Enums\Ponto\OrigemAjuste;
 use App\Enums\Ponto\SituacaoDia;
 use App\Enums\Ponto\StatusAjuste;
+use App\Filament\Resources\Escalas\Schemas\EscalaForm;
 use App\Models\Colaborador;
 use App\Models\EscalaDia;
 use App\Models\PontoAjuste;
@@ -84,6 +85,81 @@ class EspelhoPontoService
             'faltas' => $dias->where('situacao', SituacaoDia::Falta)->count(),
             'inconsistentes' => $dias->whereIn('situacao', [SituacaoDia::Incompleto, SituacaoDia::Inconsistente])->count(),
         ];
+    }
+
+    /**
+     * Linhas da folha de ponto individual (modelo da folha manual): os
+     * horários efetivos do dia em entrada / intervalo / saída e as horas
+     * extras. Dia sem marcação mostra o que ele foi (descanso, feriado…).
+     * Horário que veio de correção do gestor sai com "*".
+     *
+     * @param  array<string, PontoDia|null>  $celulas  dias do período (Y-m-d) → apuração
+     * @return list<array{data: CarbonImmutable, entrada: ?string, intervalo: list<string>, saida: ?string, extra: int, rotulo: ?string}>
+     */
+    public function folhaIndividual(Colaborador $colaborador, array $celulas): array
+    {
+        $linhas = [];
+
+        foreach ($celulas as $data => $apurado) {
+            $dia = CarbonImmutable::parse($data);
+            $horarios = $this->marcacoes->efetivas($colaborador, $dia)
+                ->map(fn (MarcacaoEfetiva $efetiva): string => $efetiva->momento->format('H:i').($efetiva->corrigida() ? '*' : ''))
+                ->values();
+
+            $linhas[] = [
+                'data' => $dia,
+                'entrada' => $horarios->first(),
+                'intervalo' => $horarios->count() > 2 ? $horarios->slice(1, -1)->values()->all() : [],
+                'saida' => $horarios->count() > 1 ? $horarios->last() : null,
+                'extra' => $apurado === null ? 0 : $apurado->minutos_extra_50 + $apurado->minutos_extra_100,
+                'rotulo' => $horarios->isEmpty() ? self::rotuloDiaSemMarcacao($colaborador, $dia, $apurado) : null,
+            ];
+        }
+
+        return $linhas;
+    }
+
+    /**
+     * Jornada do cabeçalho da folha: o horário mais comum da escala vigente
+     * no fim do período, o intervalo e os dias de descanso.
+     *
+     * @return array{entrada: ?string, saida: ?string, intervalo: ?string, descanso: ?string}
+     */
+    public function jornadaDaEscala(Colaborador $colaborador, PontoPeriodo $periodo): array
+    {
+        $escala = $colaborador->escalaVigente($periodo->data_fim) ?? $colaborador->escalaVigente($periodo->data_inicio);
+        $dias = $escala?->dias ?? collect();
+        $trabalhados = $dias->filter(fn (EscalaDia $dia): bool => $dia->trabalha());
+        $maisComum = $trabalhados
+            ->groupBy(fn (EscalaDia $dia): string => "{$dia->entrada}|{$dia->saida}|{$dia->intervalo_minutos}")
+            ->sortByDesc(fn (Collection $grupo): int => $grupo->count())
+            ->first()?->first();
+
+        return [
+            'entrada' => $maisComum ? substr((string) $maisComum->entrada, 0, 5) : null,
+            'saida' => $maisComum ? substr((string) $maisComum->saida, 0, 5) : null,
+            'intervalo' => $maisComum && $maisComum->intervalo_minutos > 0 ? self::horas($maisComum->intervalo_minutos) : null,
+            'descanso' => $dias->reject(fn (EscalaDia $dia): bool => $dia->trabalha())
+                ->map(fn (EscalaDia $dia): string => EscalaForm::DIAS_SEMANA[$dia->dia_semana] ?? '')
+                ->filter()
+                ->implode(' e ') ?: null,
+        ];
+    }
+
+    private static function rotuloDiaSemMarcacao(Colaborador $colaborador, CarbonImmutable $dia, ?PontoDia $apurado): ?string
+    {
+        if (! $colaborador->estaAtivoEm($dia)) {
+            return $dia->lt($colaborador->data_admissao) ? 'ANTES DA ADMISSÃO' : 'DESLIGADO';
+        }
+
+        return match ($apurado?->situacao) {
+            SituacaoDia::Folga => 'DESCANSO REMUNERADO',
+            SituacaoDia::Feriado => 'FERIADO',
+            SituacaoDia::Ferias => 'FÉRIAS',
+            SituacaoDia::Falta => 'FALTA',
+            SituacaoDia::Abonado => 'ABONO',
+            default => null,
+        };
     }
 
     /**
