@@ -47,6 +47,11 @@ class ColaboradorForm
                                 $fail('Já existe colaborador com este CPF.');
                             }
                         }),
+                    TextInput::make('ctps')
+                        ->label('CTPS')
+                        ->placeholder('Número/série-UF')
+                        ->helperText('Sai na folha de ponto impressa.')
+                        ->maxLength(30),
                     TextInput::make('cargo')
                         ->label('Cargo')
                         ->maxLength(80),
