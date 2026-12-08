@@ -69,10 +69,13 @@ class FechamentoPeriodoService
 
             $periodo->forceFill(['status' => StatusPeriodo::EmConferencia])->save();
 
+            $reativados = $periodo->repasses()->with('colaborador')->where('status', StatusRepasse::Cancelado)->get()->toBase()
+                ->map(fn (Repasse $repasse): string => "{$repasse->colaborador->nome}: repasse cancelado voltou como rascunho e foi recalculado");
+
             return [
                 'repasses' => $this->repasses->gerarRepasses($periodo),
-                'avisos' => $dias->where('situacao', SituacaoDia::Inconsistente)
-                    ->map(fn (PontoDia $dia): string => "{$dia->colaborador->nome} em {$dia->data_referencia->format('d/m')}: ".implode(', ', $dia->rotulosInconsistencias()))
+                'avisos' => $reativados->merge($dias->where('situacao', SituacaoDia::Inconsistente)
+                    ->map(fn (PontoDia $dia): string => "{$dia->colaborador->nome} em {$dia->data_referencia->format('d/m')}: ".implode(', ', $dia->rotulosInconsistencias())))
                     ->values()
                     ->all(),
             ];
