@@ -54,6 +54,12 @@ class RepasseService
                     ['status' => StatusRepasse::Rascunho],
                 );
 
+                // Só existe um repasse por colaborador no período: o cancelado
+                // volta como rascunho para ser recalculado (pode cancelar de novo).
+                if ($repasse->status === StatusRepasse::Cancelado) {
+                    $this->reativar($repasse);
+                }
+
                 if ($repasse->podeEditar()) {
                     $this->calcularItens($repasse);
                 }
@@ -419,6 +425,15 @@ class RepasseService
             'aprovado_em' => null,
             'pago_em' => null,
         ])->save();
+    }
+
+    /** Cancelado → rascunho num novo fechamento. Cancelado não tem título nem adiantamento descontado. */
+    private function reativar(Repasse $repasse): void
+    {
+        $motivoDoCancelamento = $repasse->observacao;
+
+        $repasse->forceFill(['status' => StatusRepasse::Rascunho, 'observacao' => null])->save();
+        PontoHistorico::registrar($repasse, 'reativado', ['motivo' => 'Novo fechamento do período', 'cancelado_por' => $motivoDoCancelamento], auth()->id());
     }
 
     /** @throws PontoException */

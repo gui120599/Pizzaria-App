@@ -46,6 +46,25 @@ class FechamentoPeriodoTest extends TestCase
         $this->assertEquals(145.71, $repasse->valor_liquido);
     }
 
+    public function test_novo_fechamento_recalcula_o_repasse_cancelado_como_rascunho(): void
+    {
+        $colaborador = $this->colaborador();
+        PontoMarcacao::factory()->for($colaborador)->em('2026-10-07 17:30')->create();
+        PontoMarcacao::factory()->for($colaborador)->em('2026-10-08 00:30')->create();
+        $this->travelTo('2026-10-12 12:00:00');
+        $cancelado = Repasse::factory()->for($this->periodo, 'periodo')->for($colaborador)
+            ->create(['status' => StatusRepasse::Cancelado, 'observacao' => 'Erro nos registros de ponto', 'valor_liquido' => 999]);
+
+        $resultado = $this->fechamento()->iniciarFechamento($this->periodo, $this->admin);
+
+        $repasse = $resultado['repasses']->sole();
+        $this->assertSame($cancelado->id, $repasse->id);
+        $this->assertSame(StatusRepasse::Rascunho, $repasse->status);
+        $this->assertNull($repasse->observacao);
+        $this->assertEquals(145.71, $repasse->valor_liquido);
+        $this->assertStringContainsString('voltou como rascunho', $resultado['avisos'][0]);
+    }
+
     public function test_periodo_nao_fecha_antes_do_ultimo_dia(): void
     {
         $this->colaborador();
