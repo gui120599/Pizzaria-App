@@ -13,6 +13,7 @@ export default defineConfig({
                 'resources/js/cardapio/index.js',
                 'resources/js/pizza-svg-painel.js',
                 'resources/js/garcom-push.js',
+                'resources/js/ponto-facial.js',
                 'resources/css/filament/admin/theme.css',
                 'resources/css/filament/garcom/theme.css',
                 'resources/css/filament/cozinha/theme.css',

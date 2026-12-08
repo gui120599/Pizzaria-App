@@ -20,6 +20,7 @@
         "vite": "^5.0.0"
     },
     "dependencies": {
+        "@vladmandic/face-api": "^1.7.15",
         "bootstrap-select": "^1.13.18",
         "boxicons": "^2.1.4"
     }

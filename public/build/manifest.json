@@ -24,7 +24,7 @@
     "src": "node_modules/boxicons/fonts/boxicons.woff2"
   },
   "resources/css/app.css": {
-    "file": "assets/app-DlX0nyjA.css",
+    "file": "assets/app-CgJyOsil.css",
     "src": "resources/css/app.css",
     "isEntry": true
   },
@@ -34,7 +34,7 @@
     "isEntry": true
   },
   "resources/css/filament/admin/theme.css": {
-    "file": "assets/theme-CXamLF1Q.css",
+    "file": "assets/theme-DctOG4mX.css",
     "src": "resources/css/filament/admin/theme.css",
     "isEntry": true
   },
@@ -49,7 +49,7 @@
     "isEntry": true
   },
   "resources/js/app.js": {
-    "file": "assets/app-C9-ZsP6-.js",
+    "file": "assets/app-BId1WUGD.js",
     "name": "app",
     "src": "resources/js/app.js",
     "isEntry": true,
@@ -80,5 +80,11 @@
     "imports": [
       "_pizza-svg-D5Qpga6C.js"
     ]
+  },
+  "resources/js/ponto-facial.js": {
+    "file": "assets/ponto-facial-u-_CfjeA.js",
+    "name": "ponto-facial",
+    "src": "resources/js/ponto-facial.js",
+    "isEntry": true
   }
 }

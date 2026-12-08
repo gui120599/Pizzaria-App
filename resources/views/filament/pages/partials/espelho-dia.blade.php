@@ -48,7 +48,7 @@
                                 <a href="{{ route('ponto.marcacoes.selfie', $efetiva->marcacao) }}" target="_blank" title="Ver selfie">
                                     <img src="{{ route('ponto.marcacoes.selfie', $efetiva->marcacao) }}" alt="Selfie" loading="lazy" class="h-9 w-9 rounded-full object-cover ring-1 ring-gray-950/10 dark:ring-white/20">
                                 </a>
-                            @elseif ($efetiva->marcacao->origem === \App\Enums\Ponto\OrigemMarcacao::Quiosque)
+                            @elseif (in_array($efetiva->marcacao->origem, [\App\Enums\Ponto\OrigemMarcacao::Quiosque, \App\Enums\Ponto\OrigemMarcacao::Facial], true))
                                 <x-filament::badge color="gray" size="sm">sem selfie</x-filament::badge>
                             @endif
                             <span class="text-xs text-gray-400">NSR {{ $efetiva->marcacao->nsr }} · {{ $efetiva->marcacao->origem->getLabel() }}</span>
