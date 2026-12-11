@@ -253,3 +253,11 @@ Fase 1 concluída no branch `feature/integracao-apps-delivery`, sem push.
 - `percentual_acrescimo_opcoes` aceita de -99,99% a 999,99%.
 
 **Para lembrar na Fase 2:** `GET /loja` com canal inativo devolve `proxima_abertura` do horário (hoje inalcançável, o middleware barra antes); revisar quando o conector reaproveitar o `SituacaoLojaService`.
+
+### Bordas (decisão de 11/12/2026)
+
+O Guilherme decidiu que a borda é **pergunta da categoria** ("Escolha a borda", 0 a 1 escolha), não adicional. No banco de dev as bordas eram adicionais (sem insumo nem porção) e não havia nenhuma pergunta. Comando novo `cardapio:converter-bordas` (simula por padrão; `--aplicar` grava; `--categoria=ID` escolhe; padrão = categorias que permitem sabores): cria a pergunta por categoria com uma opção por borda vinculada (mesmo nome e valor) e desfaz os vínculos de adicional nos produtos da categoria. Idempotente (pula categoria que já tem pergunta de borda).
+
+QA no clone do dev: Pizza Grande e Pizza Média convertidas (129 e 126 vínculos). Fora do padrão e a decidir: **Pizza Brotinho** (muçarela em 2 de 33), **Pastel** (3 "bordas") e **Sanduíche** (1 produto). A muçarela, hoje em 30 de 33 pizzas, passa a valer para todas da categoria. O catálogo do app e o cardápio online passam a mostrar a borda como escolha única.
+
+**Deploy:** `php artisan cardapio:converter-bordas` (conferir), depois `--aplicar`; para o Brotinho, `--categoria=<id> --aplicar` se quiser.
