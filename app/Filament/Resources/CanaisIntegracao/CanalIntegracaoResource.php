@@ -33,7 +33,10 @@ class CanalIntegracaoResource extends Resource
 
     protected static ?string $modelLabel = 'canal de integração';
 
-    protected static ?string $pluralModelLabel = 'canais de integração';
+    protected static ?string $pluralModelLabel = 'Canais de Integração';
+
+    /** Sem isso o Filament escreve "Canais De Integração" (mesmo padrão de RepasseResource). */
+    protected static bool $hasTitleCaseModelLabel = false;
 
     protected static UnitEnum|string|null $navigationGroup = 'Configurações';
 

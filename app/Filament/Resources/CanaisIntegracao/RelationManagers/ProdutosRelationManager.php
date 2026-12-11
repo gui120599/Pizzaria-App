@@ -239,6 +239,7 @@ class ProdutosRelationManager extends RelationManager
                     ->label('Adicionar produtos')
                     ->icon(Heroicon::OutlinedPlus)
                     ->modalHeading('Adicionar produtos ao canal')
+                    ->modalSubmitActionLabel('Adicionar')
                     ->authorize(fn (): bool => $this->podeEditarCanal())
                     ->schema([
                         Select::make('produtos')
@@ -262,6 +263,7 @@ class ProdutosRelationManager extends RelationManager
                     ->icon(Heroicon::OutlinedSquares2x2)
                     ->color('gray')
                     ->modalHeading('Habilitar categoria inteira')
+                    ->modalSubmitActionLabel('Habilitar')
                     ->modalDescription('Adiciona ao canal os produtos da categoria (e das subcategorias) que ainda não estão nele e reativa os que estão desativados. Preço dos já vinculados não muda.')
                     ->authorize(fn (): bool => $this->podeEditarCanal())
                     ->schema([
@@ -307,6 +309,7 @@ class ProdutosRelationManager extends RelationManager
                     BulkAction::make('copiarPrecoCardapio')
                         ->label('Copiar preço do cardápio + X%')
                         ->icon(Heroicon::OutlinedCurrencyDollar)
+                        ->modalSubmitActionLabel('Aplicar')
                         ->authorize(fn (): bool => $this->podeEditarCanal())
                         ->schema([self::campoPercentual()])
                         ->action(function (Collection $records, array $data): void {
