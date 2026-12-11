@@ -3,7 +3,7 @@
 > **Desenho:** `docs/specs/2026-12-11-integracao-apps-delivery-design.md` (§5.2, §5.4, §6, §7, §11, §12).
 > **Base:** Fase 1 concluída (`docs/planos/integracao-apps-delivery-fase1.md`). O catálogo publica os grupos `sabores`, `pergunta:{id}` e `adicionais`, e as opções `sabor:ID`, `pergunta_opcao:ID` e `adicional:ID`. Bordas de pizza viram pergunta da categoria.
 > **Branch:** `feature/integracao-apps-delivery`.
-> **Status:** rascunho para aprovação (11/12/2026).
+> **Status:** aprovado pelo Guilherme em 11/12/2026 (D17 = a, cliente avulso; D20 = a, desconto rateado nas linhas). Em execução.
 > **Escopo (desenho §10):**
 > - `POST /pedidos` com idempotência e validação;
 > - `GET /pedidos/{id_externo}`;
