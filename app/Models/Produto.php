@@ -548,6 +548,12 @@ class Produto extends Model
             ->orderBy('adicionais.adicional_nome');
     }
 
+    /** Vínculos do produto com os canais de integração (apps de delivery), com o preço de cada canal. */
+    public function canaisIntegracao(): HasMany
+    {
+        return $this->hasMany(CanalProduto::class, 'produto_id');
+    }
+
     /**
      * "Leve também": produtos sugeridos depois de lançar este (ex.: a pizza
      * sugere refrigerantes), pelo preço normal. Ordem própria (plt_ordem) e,

@@ -1,0 +1,61 @@
+<?php
+
+namespace Tests\Feature\Integracao;
+
+use App\Models\CanalIntegracao;
+use App\Models\CanalProduto;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+
+class CanalIntegracaoModelTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_gera_slug_a_partir_do_nome_quando_vazio(): void
+    {
+        $canal = CanalIntegracao::factory()->create(['nome' => 'Aiqfome São Paulo']);
+        $repetido = CanalIntegracao::factory()->create(['nome' => 'Aiqfome São Paulo']);
+        $informado = CanalIntegracao::factory()->create(['nome' => 'iFood', 'slug' => 'ifood-loja']);
+
+        $this->assertSame('aiqfome-sao-paulo', $canal->slug);
+        $this->assertSame('aiqfome-sao-paulo-2', $repetido->slug);
+        $this->assertSame('ifood-loja', $informado->slug);
+    }
+
+    public function test_token_hash_e_segredo_do_webhook_ficam_fora_do_to_array(): void
+    {
+        $canal = CanalIntegracao::factory()->create(['webhook_segredo' => 'segredo-super-secreto']);
+        $canal->forceFill(['token_hash' => hash('sha256', 'token-qualquer')])->save();
+
+        $array = $canal->fresh()->toArray();
+
+        $this->assertArrayNotHasKey('token_hash', $array);
+        $this->assertArrayNotHasKey('webhook_segredo', $array);
+        $this->assertArrayHasKey('nome', $array);
+    }
+
+    public function test_segredo_do_webhook_e_gravado_criptografado(): void
+    {
+        $canal = CanalIntegracao::factory()->create(['webhook_segredo' => 'segredo-super-secreto']);
+
+        $bruto = DB::table('canais_integracao')->where('id', $canal->id)->value('webhook_segredo');
+
+        $this->assertNotSame('segredo-super-secreto', $bruto);
+        $this->assertStringNotContainsString('segredo-super-secreto', $bruto);
+        $this->assertSame('segredo-super-secreto', $canal->fresh()->webhook_segredo);
+    }
+
+    public function test_mesmo_produto_nao_pode_ser_vinculado_duas_vezes_ao_canal(): void
+    {
+        $vinculo = CanalProduto::factory()->create();
+
+        $this->expectException(UniqueConstraintViolationException::class);
+
+        CanalProduto::factory()->create([
+            'canal_id' => $vinculo->canal_id,
+            'produto_id' => $vinculo->produto_id,
+        ]);
+    }
+}

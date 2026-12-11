@@ -1,0 +1,111 @@
+<?php
+
+namespace App\Models;
+
+use App\Enums\ConectorCanalEnum;
+use Database\Factories\CanalIntegracaoFactory;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Str;
+
+/**
+ * App de delivery parceiro que consome a API /api/parceiros/v1. O token fica
+ * só como hash (`token_hash`, gravado pelo TokenCanalService, fora do
+ * $fillable); o segredo do webhook é criptografado pelo cast.
+ */
+class CanalIntegracao extends Model
+{
+    /** @use HasFactory<CanalIntegracaoFactory> */
+    use HasFactory, SoftDeletes;
+
+    protected $table = 'canais_integracao';
+
+    protected $fillable = [
+        'nome',
+        'slug',
+        'conector',
+        'ativo',
+        'modo_teste',
+        'token_gerado_em',
+        'ultimo_acesso_em',
+        'ultimo_ip',
+        'webhook_url',
+        'webhook_segredo',
+        'forma_pagamento_id',
+        'tempo_preparo_minutos',
+        'minutos_alerta_aceite',
+        'percentual_acrescimo_opcoes',
+        'configuracoes',
+    ];
+
+    protected $hidden = ['token_hash', 'webhook_segredo'];
+
+    protected function casts(): array
+    {
+        return [
+            'conector' => ConectorCanalEnum::class,
+            'ativo' => 'boolean',
+            'modo_teste' => 'boolean',
+            'token_gerado_em' => 'datetime',
+            'ultimo_acesso_em' => 'datetime',
+            'webhook_segredo' => 'encrypted',
+            'tempo_preparo_minutos' => 'integer',
+            'minutos_alerta_aceite' => 'integer',
+            'percentual_acrescimo_opcoes' => 'decimal:2',
+            'configuracoes' => 'array',
+        ];
+    }
+
+    protected static function booted(): void
+    {
+        static::creating(function (self $canal): void {
+            if (blank($canal->slug)) {
+                $canal->slug = self::slugDisponivel((string) $canal->nome);
+            }
+        });
+    }
+
+    /**
+     * Slug a partir do nome, com sufixo numérico se já existir (inclusive em
+     * canal excluído, porque a coluna é unique).
+     */
+    public static function slugDisponivel(string $nome): string
+    {
+        $base = Str::limit(Str::slug($nome), 55, '') ?: 'canal';
+        $slug = $base;
+        $sufixo = 2;
+
+        while (self::withTrashed()->where('slug', $slug)->exists()) {
+            $slug = $base.'-'.$sufixo++;
+        }
+
+        return $slug;
+    }
+
+    /** @return HasMany<CanalProduto, $this> */
+    public function produtos(): HasMany
+    {
+        return $this->hasMany(CanalProduto::class, 'canal_id');
+    }
+
+    /** @return HasMany<IntegracaoMensagem, $this> */
+    public function mensagens(): HasMany
+    {
+        return $this->hasMany(IntegracaoMensagem::class, 'canal_id');
+    }
+
+    /** @return BelongsTo<OpcoesPagamento, $this> */
+    public function formaPagamento(): BelongsTo
+    {
+        return $this->belongsTo(OpcoesPagamento::class, 'forma_pagamento_id');
+    }
+
+    public function scopeAtivos(Builder $query): Builder
+    {
+        return $query->where('ativo', true);
+    }
+}
