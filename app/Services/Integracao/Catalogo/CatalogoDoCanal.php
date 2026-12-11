@@ -6,6 +6,7 @@ use App\Models\CanalIntegracao;
 use App\Models\CanalProduto;
 use App\Models\Categoria;
 use App\Models\Produto;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Collection;
 
@@ -40,7 +41,7 @@ class CatalogoDoCanal
      */
     public function montar(CanalIntegracao $canal): array
     {
-        $publicados = $this->publicados($canal);
+        $publicados = $this->vinculosPublicados($canal);
         $grupos = new GruposOpcoesBuilder($publicados, (float) $canal->percentual_acrescimo_opcoes);
 
         return [
@@ -64,11 +65,14 @@ class CatalogoDoCanal
 
     /**
      * Vínculos ativos do canal com produto e categoria não excluídos, numa
-     * consulta só (mais o eager loading de tudo que os grupos usam).
+     * consulta só (mais o eager loading de tudo que os grupos usam). Com
+     * $categoriaId, só os daquela categoria: é o que basta para montar os
+     * grupos de um produto (os sabores são da mesma categoria), como faz a
+     * tradução dos pedidos recebidos do app.
      *
      * @return Collection<int, CanalProduto>
      */
-    private function publicados(CanalIntegracao $canal): Collection
+    public function vinculosPublicados(CanalIntegracao $canal, ?int $categoriaId = null): Collection
     {
         return CanalProduto::query()
             ->select('canal_produtos.*')
@@ -78,6 +82,7 @@ class CatalogoDoCanal
             ->where('canal_produtos.ativo', true)
             ->whereNull('produtos.deleted_at')
             ->whereNull('categorias.deleted_at')
+            ->when($categoriaId !== null, fn (Builder $query): Builder => $query->where('produtos.produto_categoria_id', $categoriaId))
             ->orderBy('categorias.categoria_ordem')
             ->orderBy('categorias.categoria_nome')
             ->orderBy('categorias.id')

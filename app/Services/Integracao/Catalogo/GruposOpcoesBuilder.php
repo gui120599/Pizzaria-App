@@ -2,6 +2,7 @@
 
 namespace App\Services\Integracao\Catalogo;
 
+use App\Enums\RegraPrecoSaboresEnum;
 use App\Models\Adicional;
 use App\Models\CanalProduto;
 use App\Models\Categoria;
@@ -9,6 +10,7 @@ use App\Models\Pergunta;
 use App\Models\PerguntaOpcao;
 use App\Models\Produto;
 use App\Models\QuantidadeSabor;
+use App\Support\RateioCentavos;
 use Illuminate\Support\Collection;
 
 /**
@@ -183,5 +185,33 @@ class GruposOpcoesBuilder
     private function comAcrescimo(float|int|string|null $valor): float
     {
         return round((float) $valor * (1 + $this->percentualAcrescimo / 100), 2);
+    }
+
+    /**
+     * Preço da pizza de sabores pelo `tipo_preco` que o grupo `sabores`
+     * anuncia (D2), a partir dos preços do canal do produto e dos sabores
+     * escolhidos. MEDIA soma a fatia de 1/N de cada preço em centavos, como o
+     * PrecificadorService faz no balcão; MAIOR é o preço mais alto.
+     *
+     * @param  list<float>  $precos  preço do canal de cada sabor, o produto do item primeiro
+     */
+    public static function precoDaPizza(RegraPrecoSaboresEnum $regra, array $precos): float
+    {
+        if ($precos === []) {
+            return 0.0;
+        }
+
+        if ($regra === RegraPrecoSaboresEnum::MAIOR) {
+            return round(max($precos), 2);
+        }
+
+        $quantidade = count($precos);
+        $centavos = 0;
+
+        foreach (array_values($precos) as $indice => $preco) {
+            $centavos += RateioCentavos::fatiaCentavos($preco, $quantidade, $indice);
+        }
+
+        return $centavos / 100;
     }
 }
