@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\Parceiros\CatalogoController;
 use App\Http\Controllers\Api\Parceiros\LojaController;
 use App\Http\Controllers\NfeWebhookController;
 use App\Http\Controllers\StoneWebhookController;
@@ -40,4 +41,6 @@ Route::prefix('parceiros/v1')
     ->withoutMiddleware('throttle:api')
     ->group(function () {
         Route::get('/loja', LojaController::class)->name('loja');
+        Route::get('/catalogo', [CatalogoController::class, 'index'])->name('catalogo');
+        Route::get('/catalogo/versao', [CatalogoController::class, 'versao'])->name('catalogo.versao');
     });
