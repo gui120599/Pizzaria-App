@@ -1,0 +1,83 @@
+<?php
+
+namespace App\Services\Integracao;
+
+use App\Enums\DirecaoMensagemEnum;
+use App\Enums\StatusMensagemEnum;
+use App\Models\CanalIntegracao;
+use App\Models\IntegracaoMensagem;
+use Illuminate\Http\Request;
+use Illuminate\Support\Str;
+use Symfony\Component\HttpFoundation\Response;
+
+/**
+ * Grava em integracao_mensagens o que os apps parceiros mandam para a API.
+ * Quais requisições entram (D11) é decisão do RegistraMensagemIntegracao;
+ * aqui só se monta e grava a linha.
+ */
+class RegistroMensagensService
+{
+    /** Acima disso (bytes) o corpo vira só um marcador {"truncado": true, "bytes": N}. */
+    public const LIMITE_BYTES = 65536;
+
+    /** Prefixo dos nomes das rotas da API de parceiros, tirado do `tipo`. */
+    private const PREFIXO_ROTA = 'parceiros.v1.';
+
+    /** Requisição recebida de um app (direção entrada). */
+    public function entrada(Request $request, Response $response, ?CanalIntegracao $canal): IntegracaoMensagem
+    {
+        $httpStatus = $response->getStatusCode();
+
+        return IntegracaoMensagem::create([
+            'canal_id' => $canal?->id,
+            'direcao' => DirecaoMensagemEnum::ENTRADA,
+            'tipo' => $this->tipo($request, $canal),
+            'metodo' => $request->method(),
+            'rota' => Str::limit($request->path(), 255, ''),
+            'payload' => $this->corpo((string) $request->getContent()),
+            'resposta' => $this->corpo((string) $response->getContent()),
+            'status' => $httpStatus >= 400 ? StatusMensagemEnum::REJEITADO : StatusMensagemEnum::RECEBIDO,
+            'http_status' => $httpStatus,
+            'ip' => $request->ip(),
+        ]);
+    }
+
+    /** Nome da rota sem o prefixo (ex.: `loja`); `autenticacao.falhou` quando não houve canal. */
+    private function tipo(Request $request, ?CanalIntegracao $canal): string
+    {
+        if ($canal === null) {
+            return 'autenticacao.falhou';
+        }
+
+        $nome = Str::after((string) $request->route()?->getName(), self::PREFIXO_ROTA);
+
+        return Str::limit($nome !== '' ? $nome : 'desconhecido', 60, '');
+    }
+
+    /**
+     * Corpo decodificado do JSON; texto que não é JSON fica em `bruto`. Acima
+     * de LIMITE_BYTES guarda só o marcador com o tamanho.
+     *
+     * @return array<array-key, mixed>|null
+     */
+    private function corpo(string $conteudo): ?array
+    {
+        if ($conteudo === '') {
+            return null;
+        }
+
+        $bytes = strlen($conteudo);
+
+        if ($bytes > self::LIMITE_BYTES) {
+            return ['truncado' => true, 'bytes' => $bytes];
+        }
+
+        $json = json_decode($conteudo, true);
+
+        if (is_array($json)) {
+            return $json;
+        }
+
+        return json_last_error() === JSON_ERROR_NONE ? ['valor' => $json] : ['bruto' => mb_convert_encoding($conteudo, 'UTF-8', 'UTF-8')];
+    }
+}

@@ -3,6 +3,10 @@
 namespace App\Exceptions;
 
 use Illuminate\Foundation\Exceptions\Handler as ExceptionHandler;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 class Handler extends ExceptionHandler
 {
@@ -22,6 +26,27 @@ class Handler extends ExceptionHandler
      */
     public function register(): void
     {
-        //
+        $this->renderable(fn (NotFoundHttpException $e, Request $request): ?JsonResponse => self::erroParceiros(
+            $request, 404, 'nao_encontrado', 'Recurso não encontrado.'
+        ));
+
+        $this->renderable(fn (MethodNotAllowedHttpException $e, Request $request): ?JsonResponse => self::erroParceiros(
+            $request, 405, 'metodo_nao_permitido', 'Método HTTP não permitido para este recurso.', $e->getHeaders()
+        ));
+    }
+
+    /**
+     * Erro no formato do contrato da API de parceiros ({"erro", "mensagem"}),
+     * só para api/parceiros/*; fora dela devolve null e o Laravel segue o padrão.
+     *
+     * @param  array<string, string>  $headers
+     */
+    private static function erroParceiros(Request $request, int $status, string $erro, string $mensagem, array $headers = []): ?JsonResponse
+    {
+        if (! $request->is('api/parceiros/*')) {
+            return null;
+        }
+
+        return response()->json(['erro' => $erro, 'mensagem' => $mensagem], $status, $headers);
     }
 }

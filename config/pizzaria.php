@@ -266,4 +266,19 @@ return [
         ],
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Integração com apps de delivery (API /api/parceiros/v1)
+    |--------------------------------------------------------------------------
+    |
+    | Limite de requisições por canal. O contrato com os parceiros é 120/min;
+    | a chave existe para os testes reduzirem o limite.
+    | docs/planos/integracao-apps-delivery-fase1.md
+    |
+    */
+
+    'integracao' => [
+        'limite_por_minuto' => 120,
+    ],
+
 ];
