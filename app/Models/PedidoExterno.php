@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\Integracao\Pedidos\StatusExternoPedido;
 use Database\Factories\PedidoExternoFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -68,5 +69,30 @@ class PedidoExterno extends Model
     public function canal(): BelongsTo
     {
         return $this->belongsTo(CanalIntegracao::class, 'canal_id');
+    }
+
+    /**
+     * Põe em status_externo o status do contrato que corresponde ao pedido
+     * (StatusExternoPedido) e, se mudou, marca status_atualizado_em.
+     *
+     * Até a Tarefa 6 da Fase 2, quem transiciona o pedido pela integração
+     * (endpoints de pedido) chama este método logo depois da transição; a
+     * Tarefa 6 passa a chamá-lo do observer de Pedido (PedidoExternoStatusObserver),
+     * que cobre também as transições feitas no painel, e as chamadas
+     * explícitas podem sair.
+     *
+     * @return bool se o status mudou
+     */
+    public function sincronizarStatus(?Pedido $pedido = null): bool
+    {
+        $status = StatusExternoPedido::de($pedido ?? $this->pedido);
+
+        if ($status === $this->status_externo) {
+            return false;
+        }
+
+        $this->forceFill(['status_externo' => $status, 'status_atualizado_em' => now()])->save();
+
+        return true;
     }
 }

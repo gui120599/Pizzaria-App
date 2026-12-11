@@ -18,9 +18,15 @@ use Throwable;
  *
  * Roda por fora do AutenticaCanalIntegracao e do throttle para enxergar as
  * respostas deles. Falha ao gravar o registro nunca derruba a resposta.
+ *
+ * O controller que identifica o pedido da requisição (endpoints de pedido)
+ * põe o id em `$request->attributes` na chave ATRIBUTO_PEDIDO, e a mensagem
+ * sai ligada ao pedido.
  */
 class RegistraMensagemIntegracao
 {
+    public const ATRIBUTO_PEDIDO = 'integracao_pedido_id';
+
     /** Janela em que um 401 (por IP) ou 429 (por canal) repetido não vira nova linha. */
     private const JANELA_REPETIDOS_SEGUNDOS = 60;
 
@@ -38,7 +44,9 @@ class RegistraMensagemIntegracao
             $canal = $request->attributes->get(AutenticaCanalIntegracao::ATRIBUTO);
 
             if ($this->deveRegistrar($request, $response, $canal)) {
-                $this->registro->entrada($request, $response, $canal);
+                $pedidoId = $request->attributes->get(self::ATRIBUTO_PEDIDO);
+
+                $this->registro->entrada($request, $response, $canal, is_int($pedidoId) ? $pedidoId : null);
             }
         } catch (Throwable $e) {
             report($e);

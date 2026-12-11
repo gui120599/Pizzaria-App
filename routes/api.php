@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\Parceiros\CatalogoController;
 use App\Http\Controllers\Api\Parceiros\LojaController;
+use App\Http\Controllers\Api\Parceiros\PedidosController;
 use App\Http\Controllers\NfeWebhookController;
 use App\Http\Controllers\StoneWebhookController;
 use App\Http\Middleware\VerifyNfeIoSignature;
@@ -43,4 +44,7 @@ Route::prefix('parceiros/v1')
         Route::get('/loja', LojaController::class)->name('loja');
         Route::get('/catalogo', [CatalogoController::class, 'index'])->name('catalogo');
         Route::get('/catalogo/versao', [CatalogoController::class, 'versao'])->name('catalogo.versao');
+        Route::post('/pedidos', [PedidosController::class, 'store'])->name('pedidos.store');
+        Route::get('/pedidos/{idExterno}', [PedidosController::class, 'show'])->name('pedidos.show');
+        Route::post('/pedidos/{idExterno}/cancelamento', [PedidosController::class, 'cancelar'])->name('pedidos.cancelar');
     });

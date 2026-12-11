@@ -23,8 +23,8 @@ class RegistroMensagensService
     /** Prefixo dos nomes das rotas da API de parceiros, tirado do `tipo`. */
     private const PREFIXO_ROTA = 'parceiros.v1.';
 
-    /** Requisição recebida de um app (direção entrada). */
-    public function entrada(Request $request, Response $response, ?CanalIntegracao $canal): IntegracaoMensagem
+    /** Requisição recebida de um app (direção entrada), ligada ao pedido quando a requisição é de um. */
+    public function entrada(Request $request, Response $response, ?CanalIntegracao $canal, ?int $pedidoId = null): IntegracaoMensagem
     {
         $httpStatus = $response->getStatusCode();
 
@@ -34,6 +34,7 @@ class RegistroMensagensService
 
         return IntegracaoMensagem::create([
             'canal_id' => $canal?->id,
+            'pedido_id' => $pedidoId,
             'direcao' => DirecaoMensagemEnum::ENTRADA,
             'tipo' => $this->tipo($request, $canal),
             'metodo' => $request->method(),
