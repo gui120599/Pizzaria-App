@@ -21,6 +21,7 @@ use Illuminate\Database\Eloquent\Casts\AsEnumCollection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
@@ -205,6 +206,17 @@ class Pedido extends Model
     public function comissao()
     {
         return $this->hasOne(Comissao::class, 'comissao_pedido_id');
+    }
+
+    /**
+     * Dados do app de delivery parceiro, quando o pedido veio de um
+     * (origem APP_PARCEIRO).
+     *
+     * @return HasOne<PedidoExterno, $this>
+     */
+    public function pedidoExterno(): HasOne
+    {
+        return $this->hasOne(PedidoExterno::class, 'pedido_id');
     }
 
     /** Forma de pagamento combinada com o cliente no atendimento — dado informativo, não uma cobrança real (ver PagamentosPedido). */
