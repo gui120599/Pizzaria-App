@@ -5,6 +5,7 @@ namespace App\Filament\Resources\CanaisIntegracao;
 use App\Filament\Resources\CanaisIntegracao\Pages\CreateCanalIntegracao;
 use App\Filament\Resources\CanaisIntegracao\Pages\EditCanalIntegracao;
 use App\Filament\Resources\CanaisIntegracao\Pages\ListCanaisIntegracao;
+use App\Filament\Resources\CanaisIntegracao\RelationManagers\ProdutosRelationManager;
 use App\Filament\Resources\CanaisIntegracao\Schemas\CanalIntegracaoForm;
 use App\Filament\Resources\CanaisIntegracao\Tables\CanaisIntegracaoTable;
 use App\Models\CanalIntegracao;
@@ -54,7 +55,9 @@ class CanalIntegracaoResource extends Resource
 
     public static function getRelations(): array
     {
-        return [];
+        return [
+            ProdutosRelationManager::class,
+        ];
     }
 
     public static function getPages(): array
