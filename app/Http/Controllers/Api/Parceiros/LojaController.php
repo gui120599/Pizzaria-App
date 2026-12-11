@@ -3,18 +3,22 @@
 namespace App\Http\Controllers\Api\Parceiros;
 
 use App\Http\Controllers\Controller;
+use App\Models\CanalIntegracao;
+use App\Services\Integracao\SituacaoLojaService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 /**
- * GET /api/parceiros/v1/loja — situação da loja para o app parceiro.
- *
- * Versão mínima criada na Tarefa 3 só para dar rota aos testes de
- * autenticação; a Tarefa 4 completa a resposta (SituacaoLojaService).
+ * GET /api/parceiros/v1/loja — situação da loja para o app parceiro
+ * (aberta, tempo estimado, próxima abertura e horários).
  */
 class LojaController extends Controller
 {
-    public function __invoke(): JsonResponse
+    public function __invoke(Request $request, SituacaoLojaService $situacaoLoja): JsonResponse
     {
-        return response()->json(['aberta' => null]);
+        /** @var CanalIntegracao $canal */
+        $canal = $request->attributes->get('canal_integracao');
+
+        return response()->json($situacaoLoja->para($canal));
     }
 }
