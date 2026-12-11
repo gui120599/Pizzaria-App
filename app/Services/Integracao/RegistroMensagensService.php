@@ -28,13 +28,17 @@ class RegistroMensagensService
     {
         $httpStatus = $response->getStatusCode();
 
+        // Sem canal autenticado, ou barrado pelo limite, o corpo enviado não é
+        // confiável nem útil: grava só os metadados.
+        $guardarCorpo = $canal !== null && $httpStatus !== Response::HTTP_TOO_MANY_REQUESTS;
+
         return IntegracaoMensagem::create([
             'canal_id' => $canal?->id,
             'direcao' => DirecaoMensagemEnum::ENTRADA,
             'tipo' => $this->tipo($request, $canal),
             'metodo' => $request->method(),
             'rota' => Str::limit($request->path(), 255, ''),
-            'payload' => $this->corpo((string) $request->getContent()),
+            'payload' => $guardarCorpo ? $this->corpo((string) $request->getContent()) : null,
             'resposta' => $this->corpo((string) $response->getContent()),
             'status' => $httpStatus >= 400 ? StatusMensagemEnum::REJEITADO : StatusMensagemEnum::RECEBIDO,
             'http_status' => $httpStatus,

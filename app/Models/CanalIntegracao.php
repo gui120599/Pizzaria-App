@@ -15,7 +15,8 @@ use Illuminate\Support\Str;
 /**
  * App de delivery parceiro que consome a API /api/parceiros/v1. O token fica
  * só como hash (`token_hash`, gravado pelo TokenCanalService, fora do
- * $fillable); o segredo do webhook é criptografado pelo cast.
+ * $fillable); o segredo do webhook é criptografado pelo cast. Colunas que só
+ * o sistema grava (token, último acesso) ficam fora do $fillable.
  */
 class CanalIntegracao extends Model
 {
@@ -30,9 +31,6 @@ class CanalIntegracao extends Model
         'conector',
         'ativo',
         'modo_teste',
-        'token_gerado_em',
-        'ultimo_acesso_em',
-        'ultimo_ip',
         'webhook_url',
         'webhook_segredo',
         'forma_pagamento_id',

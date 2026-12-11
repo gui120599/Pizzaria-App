@@ -203,4 +203,34 @@ class AutenticacaoParceiroTest extends TestCase
 
         Exceptions::assertReported(RuntimeException::class);
     }
+
+    public function test_401_repetido_do_mesmo_ip_grava_uma_linha_por_minuto_e_sem_corpo(): void
+    {
+        $this->json('GET', self::URL_LOJA, ['lixo' => str_repeat('x', 1000)])->assertUnauthorized();
+        $this->getJson(self::URL_LOJA)->assertUnauthorized();
+        $this->withToken('token-errado')->getJson(self::URL_LOJA)->assertUnauthorized();
+
+        $mensagem = IntegracaoMensagem::sole();
+        $this->assertSame('autenticacao.falhou', $mensagem->tipo);
+        $this->assertNull($mensagem->payload);
+
+        $this->travel(61)->seconds();
+        $this->getJson(self::URL_LOJA)->assertUnauthorized();
+
+        $this->assertSame(2, IntegracaoMensagem::count());
+    }
+
+    public function test_429_repetido_do_mesmo_canal_grava_uma_linha_por_minuto(): void
+    {
+        config(['pizzaria.integracao.limite_por_minuto' => 1]);
+        [$canal, $token] = $this->canalComToken();
+
+        $this->withToken($token)->getJson(self::URL_LOJA)->assertOk();
+        $this->withToken($token)->getJson(self::URL_LOJA)->assertTooManyRequests();
+        $this->withToken($token)->getJson(self::URL_LOJA)->assertTooManyRequests();
+
+        $mensagem = IntegracaoMensagem::sole();
+        $this->assertSame($canal->id, $mensagem->canal_id);
+        $this->assertNull($mensagem->payload);
+    }
 }

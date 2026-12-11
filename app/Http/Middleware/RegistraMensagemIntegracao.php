@@ -2,9 +2,11 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\CanalIntegracao;
 use App\Services\Integracao\RegistroMensagensService;
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
@@ -19,6 +21,9 @@ use Throwable;
  */
 class RegistraMensagemIntegracao
 {
+    /** Janela em que um 401 (por IP) ou 429 (por canal) repetido não vira nova linha. */
+    private const JANELA_REPETIDOS_SEGUNDOS = 60;
+
     public function __construct(private RegistroMensagensService $registro) {}
 
     public function handle(Request $request, Closure $next): Response
@@ -30,11 +35,33 @@ class RegistraMensagemIntegracao
         }
 
         try {
-            $this->registro->entrada($request, $response, $request->attributes->get(AutenticaCanalIntegracao::ATRIBUTO));
+            $canal = $request->attributes->get(AutenticaCanalIntegracao::ATRIBUTO);
+
+            if ($this->deveRegistrar($request, $response, $canal)) {
+                $this->registro->entrada($request, $response, $canal);
+            }
         } catch (Throwable $e) {
             report($e);
         }
 
         return $response;
+    }
+
+    /**
+     * 401 e 429 chegam antes de qualquer limite (ou são o próprio limite): sem
+     * freio, quem insiste encheria integracao_mensagens. Registra no máximo uma
+     * linha por minuto para cada IP (401) ou canal (429).
+     */
+    private function deveRegistrar(Request $request, Response $response, ?CanalIntegracao $canal): bool
+    {
+        $status = $response->getStatusCode();
+
+        if (! in_array($status, [Response::HTTP_UNAUTHORIZED, Response::HTTP_TOO_MANY_REQUESTS], true)) {
+            return true;
+        }
+
+        $origem = $canal !== null ? 'canal:'.$canal->id : 'ip:'.$request->ip();
+
+        return Cache::add("integracao:registro:{$status}:{$origem}", true, self::JANELA_REPETIDOS_SEGUNDOS);
     }
 }

@@ -26,6 +26,7 @@ use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Leandrocfe\FilamentPtbrFormFields\Money;
 
@@ -53,7 +54,7 @@ class ProdutosRelationManager extends RelationManager
     /** Mexer nos produtos do canal altera o canal: exige poder editá-lo (ações custom não passam pela policy sozinhas). */
     private function podeEditarCanal(): bool
     {
-        return Gate::allows('update', $this->getOwnerRecord());
+        return ! $this->canal()->trashed() && Gate::allows('update', $this->getOwnerRecord());
     }
 
     private function canal(): CanalIntegracao
@@ -112,15 +113,14 @@ class ProdutosRelationManager extends RelationManager
     {
         $produtos = $this->produtosSemVinculo()->whereKey($produtoIds)->get(['id', 'produto_preco_venda']);
 
-        foreach ($produtos as $produto) {
-            $this->canal()->produtos()->create([
-                'produto_id' => $produto->id,
-                'preco' => self::precoComAcrescimo($produto->produto_preco_venda, $percentual),
-                'ativo' => true,
-            ]);
-        }
-
-        return $produtos->count();
+        // firstOrCreate: outro usuário pode ter vinculado o mesmo produto entre a
+        // leitura acima e a gravação (unique canal_id + produto_id).
+        return DB::transaction(fn (): int => $produtos
+            ->filter(fn (Produto $produto): bool => $this->canal()->produtos()->firstOrCreate(
+                ['produto_id' => $produto->id],
+                ['preco' => self::precoComAcrescimo($produto->produto_preco_venda, $percentual), 'ativo' => true],
+            )->wasRecentlyCreated)
+            ->count());
     }
 
     private static function campoPercentual(): TextInput
@@ -155,7 +155,7 @@ class ProdutosRelationManager extends RelationManager
             Money::make('preco')
                 ->label('Preço no canal')
                 ->required()
-                ->minValue(0),
+                ->minValue(0.01),
         ]);
     }
 

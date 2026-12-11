@@ -223,3 +223,33 @@ Nada é visível ao cliente final; nenhum app está conectado até alguém gerar
 - **Status "aguardando aceite"** (Fase 2): reaproveitar `INICIADO` + origem exige generalizar os filtros que hoje testam `pedido_origem = cardapio` literalmente (`PainelPedidos`, `ConfirmacoesPedidos`) e proteger esses pedidos do `pedidos:zerar-iniciados`.
 - **Promoções** (Fase 2): `LancamentoItemPedidoService::gravar()` e `TotaisPedidoService::recalcular()` aplicam e consomem relâmpago e combo; o caminho externo não pode usá-los como estão.
 - **Caixa e NFC-e** (Fase 2): forma "Online – App" com `opcaopag_envio_automatico_nfe = false` tira da emissão e das pendências; mas venda com sessão de caixa cai em `total_esperado_outros` e gera "falta" no fechamento. Decidir na Fase 2.
+
+## 8. Resultado da execução (11/12/2026)
+
+Fase 1 concluída no branch `feature/integracao-apps-delivery`, sem push.
+
+| Tarefa | Commit |
+|---|---|
+| 0 Desenho e plano | `8bdab4bf` |
+| 1 Tabelas, enums e models | `6750a7da` |
+| 2 Token do canal | `c18d2fa2` |
+| 3 Autenticação, limite e registro | `d4f1b78d` |
+| 4 `GET /loja` | `8fda835e` |
+| 5 Montagem do catálogo | `1338a69f` |
+| 6 `GET /catalogo` e `/catalogo/versao` | `b78409e8` |
+| 7 Tela de canais | `f3335a9c` |
+| 8 Produtos do canal | `22c1e408` |
+| 9 Correções da revisão | (este commit) |
+
+**Testes:** 62 em `tests/Feature/Integracao`; mais os vizinhos (Authorization, AdicionalFilament, CardapioCheckoutPrecoServidor, CardapioEstoqueVisibilidade, NfeWebhookController, StatusPedidoParidade, StoneWebhookController) — 158 verdes antes das correções. O diretório inteiro precisa de `php -d memory_limit=512M vendor/bin/phpunit` no PHP do host (128 MB não bastam).
+
+**Correções da revisão (`laravel-reviewer`):** 401 e 429 gravam no máximo uma linha por minuto por IP/canal e sem o corpo enviado (antes, qualquer um enchia `integracao_mensagens` sem limite); colunas de sistema fora do `$fillable` do canal; vínculo de produto com `firstOrCreate` em transação (dois usuários ao mesmo tempo); canal excluído não aceita edição de produtos; preço no canal mínimo R$ 0,01.
+
+**Desvios conscientes do plano:**
+- 404/405 de rota inexistente não são registrados (o Laravel responde antes dos middlewares da rota). Saem no JSON do contrato pelo `Handler`.
+- D3: em categoria com sabores só as perguntas da categoria aparecem. O ERP aplica as perguntas próprias do produto à pizza de **um** sabor; se algum produto de pizza tiver pergunta própria, ela não vai para o app.
+- Grupo `sabores`: `maximo` = `maxSabores() - 1` mesmo se houver menos sabores habilitados no canal.
+- O catálogo fica em cache por 60 s: pausa e estoque zerado chegam ao app com até 1 min de atraso (documentar para o parceiro na Fase 4).
+- `percentual_acrescimo_opcoes` aceita de -99,99% a 999,99%.
+
+**Para lembrar na Fase 2:** `GET /loja` com canal inativo devolve `proxima_abertura` do horário (hoje inalcançável, o middleware barra antes); revisar quando o conector reaproveitar o `SituacaoLojaService`.
