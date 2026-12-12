@@ -17,6 +17,7 @@ use App\Observers\HistoricoStatusPedidoObserver;
 use App\Observers\InfluenciadorObserver;
 use App\Observers\ItensVendaObserver;
 use App\Observers\NotificacaoGarcomObserver;
+use App\Observers\PedidoExternoStatusObserver;
 use App\Observers\PedidoObserver;
 use App\Observers\VendaObserver;
 use Illuminate\Auth\Events\Logout;
@@ -61,7 +62,7 @@ class EventServiceProvider extends ServiceProvider
      * Observadores de inserção ou alteração de objetos
      */
     protected $observers = [
-        Pedido::class => [PedidoObserver::class, HistoricoStatusPedidoObserver::class, NotificacaoGarcomObserver::class],
+        Pedido::class => [PedidoObserver::class, HistoricoStatusPedidoObserver::class, NotificacaoGarcomObserver::class, PedidoExternoStatusObserver::class],
         Venda::class => [VendaObserver::class],
         ItensVenda::class => [ItensVendaObserver::class],
         Cliente::class => [ClienteObserver::class],

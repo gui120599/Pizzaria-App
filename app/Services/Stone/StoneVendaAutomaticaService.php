@@ -12,10 +12,9 @@ use App\Models\SessaoCaixa;
 use App\Models\SessaoMesa;
 use App\Models\StonePedido;
 use App\Models\Venda;
-use App\Services\FinalizacaoVendaService;
-use App\Services\LancamentoItensVendaService;
 use App\Services\LancamentoPagamentosVendaService;
 use App\Services\Nfe\EmissaoNfeAutomaticaService;
+use App\Services\VendaAutomaticaService;
 use App\Services\VendaService;
 use App\Support\ContaMesa;
 use Illuminate\Support\Collection;
@@ -39,9 +38,9 @@ class StoneVendaAutomaticaService
     private const TOLERANCIA_CENTAVOS = 0.005;
 
     public function __construct(
-        private readonly LancamentoItensVendaService $lancamento,
         private readonly LancamentoPagamentosVendaService $pagamentos,
         private readonly VendaService $vendas,
+        private readonly VendaAutomaticaService $vendaAutomatica,
     ) {}
 
     /**
@@ -103,24 +102,14 @@ class StoneVendaAutomaticaService
             }
             $sessaoCaixaIdEscolhida = $sessaoEscolhida->id;
         } else {
-            $sessoesAbertas = SessaoCaixa::where('sessaocaixa_status', 'ABERTA')->get();
-            if ($sessoesAbertas->count() === 1) {
-                $sessaoCaixaIdEscolhida = $sessoesAbertas->first()->id;
-            }
+            $sessaoCaixaIdEscolhida = $this->vendaAutomatica->sessaoAbertaUnicaId();
         }
 
-        $venda = Venda::create([
-            'venda_status' => 'INICIADA',
-            'venda_sessao_caixa_id' => $sessaoCaixaIdEscolhida,
-            'venda_cliente_id' => $this->resolverClienteId($stonePedido, $pedidosAlvo),
-            'venda_datahora_iniciada' => now(),
-        ]);
-
-        foreach ($pedidosAlvo as $pedido) {
-            $this->lancamento->lancarPedido($venda, $pedido);
-        }
-
-        $this->vendas->atualizarValoresdaVenda($venda->id);
+        $venda = $this->vendaAutomatica->criarComPedidos(
+            $pedidosAlvo,
+            $sessaoCaixaIdEscolhida,
+            $this->resolverClienteId($stonePedido, $pedidosAlvo),
+        );
 
         // A cobrança na maquininha foi o valor devido: o que o cliente já pagou no
         // pedido (pg_pedido_pago, ex.: PIX CNPJ) entra na venda, senão ela ficaria
@@ -197,17 +186,8 @@ class StoneVendaAutomaticaService
             return false;
         }
 
-        $pedidoIds = ItensPedido::where('item_pedido_venda_id', $venda->id)
-            ->whereNotNull('item_pedido_pedido_id')
-            ->distinct()
-            ->pluck('item_pedido_pedido_id');
-
-        $pedidosVinculados = Pedido::whereIn('id', $pedidoIds)->get();
-        $idSessaoMesa = $pedidosVinculados->pluck('pedido_sessao_mesa_id')->filter()->unique()->values()->all();
-        $idPedido = $pedidosVinculados->whereNull('pedido_sessao_mesa_id')->pluck('id')->all();
-
         try {
-            app(FinalizacaoVendaService::class)->finalizar($venda, null, $idSessaoMesa, $idPedido);
+            $this->vendaAutomatica->finalizarComPedidos($venda);
         } catch (VendaNaoFinalizavelException|ValidationException $e) {
             Log::channel('stone')->error('Venda criada pelo webhook Stone não pôde ser finalizada automaticamente — segue aberta para conclusão manual', [
                 'venda_id' => $venda->id, 'stone_pedido_id' => $stonePedido->id, 'erro' => $e->getMessage(),

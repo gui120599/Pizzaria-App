@@ -75,11 +75,10 @@ class PedidoExterno extends Model
      * Põe em status_externo o status do contrato que corresponde ao pedido
      * (StatusExternoPedido) e, se mudou, marca status_atualizado_em.
      *
-     * Até a Tarefa 6 da Fase 2, quem transiciona o pedido pela integração
-     * (endpoints de pedido) chama este método logo depois da transição; a
-     * Tarefa 6 passa a chamá-lo do observer de Pedido (PedidoExternoStatusObserver),
-     * que cobre também as transições feitas no painel, e as chamadas
-     * explícitas podem sair.
+     * Chamado pelo PedidoExternoStatusObserver a cada troca de status do
+     * pedido (inclusive pelos caminhos com updateQuietly, que o chamam à mão).
+     * Idempotente: as chamadas explícitas dos endpoints (consulta e
+     * cancelamento) ficam como rede de segurança.
      *
      * @return bool se o status mudou
      */

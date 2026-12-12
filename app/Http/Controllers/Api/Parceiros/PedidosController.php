@@ -58,9 +58,9 @@ class PedidosController extends Controller
     }
 
     /**
-     * Até o observer de status externo (Tarefa 6 da Fase 2), a consulta
-     * acerta o status_externo com o pedido antes de responder, para cobrir as
-     * transições feitas no painel.
+     * O PedidoExternoStatusObserver mantém o status_externo em dia; a consulta
+     * ainda o acerta antes de responder (idempotente), como rede de segurança
+     * para algum caminho que grave o status sem disparar eventos.
      */
     public function show(Request $request, string $idExterno): JsonResponse
     {
