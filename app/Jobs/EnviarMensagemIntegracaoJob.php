@@ -13,6 +13,11 @@ use Illuminate\Foundation\Queue\Queueable;
  * o fato. Só chama o enviador: a reserva da linha, a ordem por pedido e as
  * retentativas ficam com ele, e o que não sair aqui o comando
  * integracao:enviar-mensagens reprocessa.
+ *
+ * Não tenta enquanto o canal está na trava de "app sem conexão"
+ * (EnviadorDeWebhook::canalSemConexao, 60 s depois de uma falha de conexão):
+ * a mensagem fica pendente e o comando assume, para um app fora do ar não
+ * segurar um processo PHP a cada fato.
  */
 class EnviarMensagemIntegracaoJob implements ShouldQueue
 {
@@ -26,7 +31,7 @@ class EnviarMensagemIntegracaoJob implements ShouldQueue
     {
         $mensagem = IntegracaoMensagem::find($this->mensagemId);
 
-        if ($mensagem === null) {
+        if ($mensagem === null || ($mensagem->canal_id !== null && EnviadorDeWebhook::canalSemConexao($mensagem->canal_id))) {
             return;
         }
 

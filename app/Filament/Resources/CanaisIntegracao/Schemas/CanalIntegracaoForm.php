@@ -127,26 +127,49 @@ class CanalIntegracaoForm
                         ->revealable()
                         // O segredo não volta para a tela (fica oculto no model): em branco mantém o atual.
                         ->dehydrated(fn (?string $state): bool => filled($state))
-                        ->helperText('Em branco mantém o segredo atual.'),
+                        ->required(fn (Get $get, ?CanalIntegracao $record): bool => self::exigeSegredo($get('webhook_url'), $record))
+                        ->validationMessages(['required' => 'Cadastre o segredo do webhook: sem ele os avisos não saem assinados.'])
+                        ->helperText('Obrigatório com a URL preenchida. Em branco mantém o segredo atual.'),
                 ]),
         ]);
     }
 
     /**
      * D43: a URL do webhook precisa ser `https://`, exceto com o canal em
-     * modo teste (a homologação pode usar `http`).
+     * modo teste (a homologação pode usar `http://`). Outro esquema (ftp://,
+     * por exemplo, que o `->url()` aceita) é recusado sempre.
      */
     public static function regraWebhookHttps(bool $modoTeste): Closure
     {
         return function (string $attribute, mixed $value, Closure $fail) use ($modoTeste): void {
-            if (blank($value) || $modoTeste) {
+            if (blank($value)) {
                 return;
             }
 
-            if (! str_starts_with(mb_strtolower((string) $value), 'https://')) {
-                $fail('A URL do webhook precisa começar com https://. http:// só é aceito com o canal em modo teste.');
+            $url = mb_strtolower((string) $value);
+
+            if (str_starts_with($url, 'https://')) {
+                return;
             }
+
+            if ($modoTeste && str_starts_with($url, 'http://')) {
+                return;
+            }
+
+            $fail($modoTeste
+                ? 'A URL do webhook precisa começar com https:// ou http://.'
+                : 'A URL do webhook precisa começar com https://. http:// só é aceito com o canal em modo teste.');
         };
+    }
+
+    /**
+     * O segredo é obrigatório com a URL preenchida enquanto o canal ainda não
+     * tem um salvo: todo aviso vai assinado (D33). Lê o valor cru (cifrado)
+     * para não decifrar o segredo só para saber se existe.
+     */
+    public static function exigeSegredo(mixed $webhookUrl, ?CanalIntegracao $record): bool
+    {
+        return filled($webhookUrl) && blank($record?->getRawOriginal('webhook_segredo'));
     }
 
     /**

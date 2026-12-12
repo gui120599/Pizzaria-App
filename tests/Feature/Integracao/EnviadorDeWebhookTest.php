@@ -6,6 +6,7 @@ use App\Enums\EventoIntegracaoEnum;
 use App\Enums\PedidoOrigemEnum;
 use App\Enums\StatusMensagemEnum;
 use App\Enums\StatusPedidoEnum;
+use App\Jobs\EnviarMensagemIntegracaoJob;
 use App\Models\CanalIntegracao;
 use App\Models\IntegracaoMensagem;
 use App\Models\Pedido;
@@ -13,9 +14,13 @@ use App\Models\User;
 use App\Notifications\Integracao\MensagemIntegracaoFalhouNotification;
 use App\Services\Integracao\Saida\EnviadorDeWebhook;
 use App\Services\Integracao\Saida\ResultadoEnvio;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
@@ -345,5 +350,186 @@ class EnviadorDeWebhookTest extends TestCase
         $this->assertSame(0, $recusada->tentativas);
         $this->assertSame(StatusMensagemEnum::ENVIADO, $enviada->refresh()->status);
         Http::assertSentCount(1);
+    }
+
+    /** Grava direto no banco um segredo que não decifra (APP_KEY trocada, valor corrompido). */
+    private function corromperSegredo(CanalIntegracao $canal): void
+    {
+        DB::table('canais_integracao')->where('id', $canal->id)->update(['webhook_segredo' => 'nao-e-um-valor-cifrado']);
+    }
+
+    public function test_segredo_que_nao_decifra_conta_tentativa_grava_o_erro_e_reporta(): void
+    {
+        Exceptions::fake();
+        $this->travelTo('2026-12-12 20:00:00');
+        Http::fake();
+        $canal = $this->canal();
+        $this->corromperSegredo($canal);
+        $mensagem = $this->pendente($canal);
+
+        $resultado = $this->enviador()->enviar($mensagem);
+
+        $this->assertSame(ResultadoEnvio::REAGENDADO, $resultado->situacao);
+        $mensagem->refresh();
+        $this->assertSame(StatusMensagemEnum::PENDENTE, $mensagem->status);
+        $this->assertSame(1, $mensagem->tentativas);
+        $this->assertSame('Não deu para ler o segredo do webhook: cadastre o segredo de novo e reenvie.', $mensagem->ultimo_erro);
+        $this->assertSame('2026-12-12 20:01:00', $mensagem->proxima_tentativa_em->toDateTimeString());
+        Http::assertNothingSent();
+        Exceptions::assertReported(DecryptException::class);
+    }
+
+    public function test_erro_inesperado_na_ultima_tentativa_vira_falhou_e_avisa_os_gestores(): void
+    {
+        Exceptions::fake();
+        Notification::fake();
+        $gestor = User::factory()->admin()->create(['name_first' => 'Gestor']);
+        Http::fake();
+        $canal = $this->canal();
+        $this->corromperSegredo($canal);
+        $mensagem = $this->pendente($canal, atributos: ['tentativas' => 4]);
+
+        $this->assertSame(ResultadoEnvio::FALHOU, $this->enviador()->enviar($mensagem)->situacao);
+
+        $this->assertSame(StatusMensagemEnum::FALHOU, $mensagem->refresh()->status);
+        $this->assertSame(5, $mensagem->tentativas);
+        Notification::assertSentToTimes($gestor, MensagemIntegracaoFalhouNotification::class, 1);
+    }
+
+    public function test_canal_com_url_e_sem_segredo_nao_envia_e_registra_a_falha(): void
+    {
+        Http::fake();
+        $canal = $this->canal(['webhook_segredo' => null]);
+        $mensagem = $this->pendente($canal);
+        $teste = $this->pendente($canal, EventoIntegracaoEnum::TESTE_PING);
+
+        $resultado = $this->enviador()->enviar($mensagem);
+        $resultadoDoTeste = $this->enviador()->enviarAgora($teste, ignorarCanalInativo: true);
+
+        $this->assertSame(ResultadoEnvio::REAGENDADO, $resultado->situacao);
+        $this->assertSame('Canal sem segredo do webhook: cadastre o segredo e reenvie.', $mensagem->refresh()->ultimo_erro);
+        $this->assertSame(1, $mensagem->tentativas);
+        $this->assertSame(ResultadoEnvio::FALHOU, $resultadoDoTeste->situacao);
+        $this->assertSame('Canal sem segredo do webhook: cadastre o segredo e reenvie.', $resultadoDoTeste->erro);
+        $this->assertSame(StatusMensagemEnum::FALHOU, $teste->refresh()->status);
+        Http::assertNothingSent();
+    }
+
+    public function test_url_http_fora_do_modo_teste_nao_envia_e_em_modo_teste_envia(): void
+    {
+        $url = 'http://homologacao.exemplo.com/webhook';
+        Http::fake([$url => Http::response('', 200)]);
+        $canal = $this->canal(['webhook_url' => $url, 'modo_teste' => false]);
+        $mensagem = $this->pendente($canal);
+
+        $this->assertSame(ResultadoEnvio::REAGENDADO, $this->enviador()->enviar($mensagem)->situacao);
+
+        $this->assertSame('A URL do webhook precisa ser https:// fora do modo teste.', $mensagem->refresh()->ultimo_erro);
+        Http::assertNothingSent();
+
+        $canal->update(['modo_teste' => true]);
+        $emTeste = $this->pendente($canal);
+
+        $this->assertTrue($this->enviador()->enviar($emTeste)->foiEnviado());
+        Http::assertSentCount(1);
+    }
+
+    public function test_erro_gravado_e_notificado_nao_mostra_a_url_do_canal(): void
+    {
+        Notification::fake();
+        $gestor = User::factory()->admin()->create(['name_first' => 'Gestor']);
+        $url = 'https://usuario:senha@app.exemplo.com/webhook?token=abc123';
+        Http::fake(fn () => throw new ConnectionException(
+            'cURL error 7: Failed to connect to app.exemplo.com port 443 for https://usuario:***@app.exemplo.com/webhook?token=abc123 (URL '.$url.')',
+        ));
+        $mensagem = $this->pendente($this->canal(['webhook_url' => $url]), atributos: ['tentativas' => 4]);
+
+        $resultado = $this->enviador()->enviar($mensagem);
+
+        $erro = $mensagem->refresh()->ultimo_erro;
+        $this->assertSame($erro, $resultado->erro);
+        $this->assertStringNotContainsString('abc123', $erro);
+        $this->assertStringNotContainsString('senha', $erro);
+        $this->assertStringNotContainsString('usuario', $erro);
+        $this->assertStringContainsString('[URL do webhook]', $erro);
+        Notification::assertSentTo($gestor, function (MensagemIntegracaoFalhouNotification $notificacao) use ($gestor): bool {
+            $corpo = $notificacao->toDatabase($gestor)['body'];
+
+            return str_contains($corpo, '[URL do webhook]') && ! str_contains($corpo, 'abc123') && ! str_contains($corpo, 'senha');
+        });
+    }
+
+    public function test_mascarar_url_cobre_a_url_sem_query_string(): void
+    {
+        $this->assertSame(
+            'Falhou em [URL do webhook] e em [URL do webhook].',
+            EnviadorDeWebhook::mascararUrl('Falhou em https://app.exemplo.com/webhook?token=x e em https://app.exemplo.com/webhook.', 'https://app.exemplo.com/webhook?token=x'),
+        );
+    }
+
+    public function test_falha_de_conexao_trava_o_envio_imediato_do_canal_por_60_segundos(): void
+    {
+        $this->travelTo('2026-12-12 20:00:00');
+        $foraDoAr = true;
+        Http::fake([
+            self::URL => function () use (&$foraDoAr) {
+                if ($foraDoAr) {
+                    throw new ConnectionException('cURL error 28: Operation timed out');
+                }
+
+                return Http::response('', 200);
+            },
+            'https://outro.exemplo.com/webhook' => Http::response('', 200),
+        ]);
+        $canal = $this->canal();
+        $primeira = $this->pendente($canal);
+        $segunda = $this->pendente($canal);
+        $deOutroCanal = $this->pendente($this->canal(['webhook_url' => 'https://outro.exemplo.com/webhook']));
+
+        $this->enviador()->enviar($primeira);
+        $this->assertTrue(EnviadorDeWebhook::canalSemConexao($canal->id));
+        $foraDoAr = false;
+
+        $this->rodarJob($segunda);
+        $this->rodarJob($deOutroCanal);
+
+        $segunda->refresh();
+        $this->assertSame(StatusMensagemEnum::PENDENTE, $segunda->status);
+        $this->assertSame(0, $segunda->tentativas);
+        $this->assertNull($segunda->proxima_tentativa_em);
+        $this->assertSame(StatusMensagemEnum::ENVIADO, $deOutroCanal->refresh()->status);
+
+        $this->artisan('integracao:enviar-mensagens')->assertSuccessful();
+
+        $this->assertSame(StatusMensagemEnum::ENVIADO, $segunda->refresh()->status);
+        $this->assertFalse(EnviadorDeWebhook::canalSemConexao($canal->id));
+    }
+
+    public function test_trava_de_conexao_expira_em_60_segundos_e_nao_vale_para_o_reenvio(): void
+    {
+        $this->travelTo('2026-12-12 20:00:00');
+        Http::fake([self::URL => Http::response('', 200)]);
+        $canal = $this->canal();
+        $travar = fn () => Cache::put(EnviadorDeWebhook::CHAVE_SEM_CONEXAO.$canal->id, true, now()->addSeconds(EnviadorDeWebhook::SEGUNDOS_SEM_CONEXAO));
+        $falhou = IntegracaoMensagem::factory()->saida(EventoIntegracaoEnum::LOJA_ABERTA)->falhou()->create(['canal_id' => $canal->id]);
+        $pendente = $this->pendente($canal);
+
+        $travar();
+        $this->assertTrue($this->enviador()->reenviar($falhou)->foiEnviado());
+        $this->assertFalse(EnviadorDeWebhook::canalSemConexao($canal->id), 'O envio que deu certo solta a trava.');
+
+        $travar();
+        $this->rodarJob($pendente);
+        $this->assertSame(StatusMensagemEnum::PENDENTE, $pendente->refresh()->status);
+
+        $this->travel(61)->seconds();
+        $this->rodarJob($pendente);
+
+        $this->assertSame(StatusMensagemEnum::ENVIADO, $pendente->refresh()->status);
+    }
+
+    private function rodarJob(IntegracaoMensagem $mensagem): void
+    {
+        (new EnviarMensagemIntegracaoJob($mensagem->id))->handle($this->enviador());
     }
 }

@@ -316,7 +316,7 @@ class MensagensIntegracaoFilamentTest extends TestCase
         $this->assertNull($canal->refresh()->webhook_url);
 
         Livewire::test(EditCanalIntegracao::class, ['record' => $canal->getRouteKey()])
-            ->fillForm(['webhook_url' => 'http://homologacao.exemplo.com/webhook', 'modo_teste' => true])
+            ->fillForm(['webhook_url' => 'http://homologacao.exemplo.com/webhook', 'webhook_segredo' => 'segredo', 'modo_teste' => true])
             ->call('save')
             ->assertHasNoFormErrors();
 
@@ -328,5 +328,46 @@ class MensagensIntegracaoFilamentTest extends TestCase
             ->assertHasNoFormErrors();
 
         $this->assertSame('https://parceiro.exemplo.com/webhook', $canal->refresh()->webhook_url);
+    }
+
+    public function test_url_com_outro_esquema_e_recusada_mesmo_em_modo_teste(): void
+    {
+        $canal = CanalIntegracao::factory()->emTeste()->create();
+
+        Livewire::test(EditCanalIntegracao::class, ['record' => $canal->getRouteKey()])
+            ->fillForm(['webhook_url' => 'ftp://homologacao.exemplo.com/webhook', 'webhook_segredo' => 'segredo'])
+            ->call('save')
+            ->assertHasFormErrors(['webhook_url']);
+
+        $this->assertNull($canal->refresh()->webhook_url);
+    }
+
+    public function test_segredo_e_obrigatorio_com_url_ate_o_canal_ter_um_salvo(): void
+    {
+        $canal = CanalIntegracao::factory()->create();
+
+        Livewire::test(EditCanalIntegracao::class, ['record' => $canal->getRouteKey()])
+            ->fillForm(['webhook_url' => 'https://parceiro.exemplo.com/webhook'])
+            ->call('save')
+            ->assertHasFormErrors(['webhook_segredo' => 'required']);
+
+        $this->assertNull($canal->refresh()->webhook_url);
+
+        Livewire::test(EditCanalIntegracao::class, ['record' => $canal->getRouteKey()])
+            ->fillForm(['webhook_url' => 'https://parceiro.exemplo.com/webhook', 'webhook_segredo' => 'segredo-novo'])
+            ->call('save')
+            ->assertHasNoFormErrors();
+
+        $this->assertSame('segredo-novo', $canal->refresh()->webhook_segredo);
+
+        Livewire::test(EditCanalIntegracao::class, ['record' => $canal->getRouteKey()])
+            ->assertFormSet(['webhook_segredo' => null])
+            ->fillForm(['webhook_url' => 'https://parceiro.exemplo.com/outro'])
+            ->call('save')
+            ->assertHasNoFormErrors();
+
+        $canal->refresh();
+        $this->assertSame('https://parceiro.exemplo.com/outro', $canal->webhook_url);
+        $this->assertSame('segredo-novo', $canal->webhook_segredo);
     }
 }

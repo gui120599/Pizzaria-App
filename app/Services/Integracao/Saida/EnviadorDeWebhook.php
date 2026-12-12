@@ -9,6 +9,7 @@ use App\Models\IntegracaoMensagem;
 use App\Notifications\Integracao\MensagemIntegracaoFalhouNotification;
 use App\Services\Cozinha\ProducaoService;
 use App\Services\Integracao\RegistroMensagensService;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
@@ -42,6 +43,21 @@ class EnviadorDeWebhook
 
     /** Prefixo da chave de cache do aviso de falha aos gestores (dedupe por canal, D41). */
     public const CHAVE_AVISO_FALHA = 'integracao:mensagem-falhou-notificado:';
+
+    /**
+     * Prefixo da trava de "app sem conexão" por canal: depois de uma falha de
+     * conexão (recusada ou tempo esgotado), o envio logo depois da resposta
+     * (EnviarMensagemIntegracaoJob) não tenta por SEGUNDOS_SEM_CONEXAO e deixa
+     * a mensagem para o comando. Assim um app fora do ar não segura um
+     * processo PHP de 3 a 8 s a cada fato do balcão. O comando, o reenvio e
+     * o evento de teste ignoram a trava.
+     */
+    public const CHAVE_SEM_CONEXAO = 'integracao:canal-sem-conexao:';
+
+    public const SEGUNDOS_SEM_CONEXAO = 60;
+
+    /** Texto que substitui a URL do canal nos erros gravados e notificados (pode ter token ou usuário e senha). */
+    public const URL_MASCARADA = '[URL do webhook]';
 
     private const SEGUNDOS_CONEXAO = 3;
 
@@ -100,6 +116,13 @@ class EnviadorDeWebhook
         return $this->enviar($mensagem->refresh());
     }
 
+    /**
+     * Depois da reserva, qualquer erro (corpo que não monta, segredo que não
+     * decifra, banco) vira falha registrada: conta a tentativa, grava o erro
+     * e segue as retentativas. Sem isso a linha ficaria reservada e voltaria
+     * a cada 2 minutos sem nunca gastar tentativa, e o erro derrubaria o lote
+     * do comando.
+     */
     private function tentar(IntegracaoMensagem $mensagem, bool $tentativaUnica, bool $ignorarCanalInativo = false): ResultadoEnvio
     {
         if ($mensagem->direcao !== DirecaoMensagemEnum::SAIDA) {
@@ -110,28 +133,81 @@ class EnviadorDeWebhook
             return ResultadoEnvio::pulado('A mensagem não está pendente e vencida, ou outro envio já a reservou.');
         }
 
-        $mensagem->refresh();
-        $canal = CanalIntegracao::withTrashed()->find($mensagem->canal_id);
+        $canal = null;
 
-        if ($canal === null || $canal->trashed() || (! $canal->ativo && ! $ignorarCanalInativo) || blank($canal->webhook_url)) {
-            $motivo = 'Canal inativo, excluído ou sem URL do webhook.';
+        try {
+            $mensagem->refresh();
+            $canal = CanalIntegracao::withTrashed()->find($mensagem->canal_id);
 
-            if ($tentativaUnica) {
-                return $this->registrar($mensagem, null, $motivo, null, null, tentativaUnica: true, contaTentativa: false);
+            if ($canal === null || $canal->trashed() || (! $canal->ativo && ! $ignorarCanalInativo) || blank($canal->webhook_url)) {
+                $motivo = 'Canal inativo, excluído ou sem URL do webhook.';
+
+                if ($tentativaUnica) {
+                    return $this->registrar($mensagem, null, $motivo, null, null, tentativaUnica: true, contaTentativa: false);
+                }
+
+                $this->liberar($mensagem);
+
+                return ResultadoEnvio::pulado($motivo.' A mensagem espera o canal voltar.');
             }
 
-            $this->liberar($mensagem);
+            if ($this->temAnteriorPendenteDoPedido($mensagem)) {
+                $this->liberar($mensagem);
 
-            return ResultadoEnvio::pulado($motivo.' A mensagem espera o canal voltar.');
+                return ResultadoEnvio::pulado('Há aviso anterior do mesmo pedido pendente: este sai depois dele.');
+            }
+
+            $erroDeConfiguracao = $this->erroDeConfiguracao($canal);
+
+            if ($erroDeConfiguracao !== null) {
+                return $this->registrar($mensagem, null, $erroDeConfiguracao, null, null, $tentativaUnica, contaTentativa: true, canal: $canal);
+            }
+
+            return $this->postar($mensagem, $canal, $tentativaUnica);
+        } catch (Throwable $erro) {
+            report($erro);
+
+            return $this->registrar($mensagem, null, self::erroInesperado($erro), null, null, $tentativaUnica, contaTentativa: true, canal: $canal);
+        }
+    }
+
+    /**
+     * Canal que não dá para avisar como está cadastrado: não envia e registra
+     * a falha com o motivo, para aparecer na tela de mensagens (D43: https
+     * fora do modo teste; D33: todo aviso vai assinado).
+     */
+    private function erroDeConfiguracao(CanalIntegracao $canal): ?string
+    {
+        $url = mb_strtolower((string) $canal->webhook_url);
+
+        if (! str_starts_with($url, 'https://') && ! str_starts_with($url, 'http://')) {
+            return 'A URL do webhook precisa começar com https://.';
         }
 
-        if ($this->temAnteriorPendenteDoPedido($mensagem)) {
-            $this->liberar($mensagem);
-
-            return ResultadoEnvio::pulado('Há aviso anterior do mesmo pedido pendente: este sai depois dele.');
+        if (! $canal->modo_teste && ! str_starts_with($url, 'https://')) {
+            return 'A URL do webhook precisa ser https:// fora do modo teste.';
         }
 
-        return $this->postar($mensagem, $canal, $tentativaUnica);
+        if (blank($canal->webhook_segredo)) {
+            return 'Canal sem segredo do webhook: cadastre o segredo e reenvie.';
+        }
+
+        return null;
+    }
+
+    private static function erroInesperado(Throwable $erro): string
+    {
+        if ($erro instanceof DecryptException) {
+            return 'Não deu para ler o segredo do webhook: cadastre o segredo de novo e reenvie.';
+        }
+
+        return 'Erro ao preparar o envio: '.$erro->getMessage();
+    }
+
+    /** Se o canal está na trava de "app sem conexão" (EnviarMensagemIntegracaoJob não tenta enquanto isso). */
+    public static function canalSemConexao(int $canalId): bool
+    {
+        return Cache::has(self::CHAVE_SEM_CONEXAO.$canalId);
     }
 
     /**
@@ -194,9 +270,7 @@ class EnviadorDeWebhook
             'X-Tentativa' => (string) ($mensagem->tentativas + 1),
         ];
 
-        if (filled($canal->webhook_segredo)) {
-            $cabecalhos['X-Assinatura'] = 'sha256='.hash_hmac('sha256', $corpo, (string) $canal->webhook_segredo);
-        }
+        $cabecalhos['X-Assinatura'] = 'sha256='.hash_hmac('sha256', $corpo, (string) $canal->webhook_segredo);
 
         $httpStatus = null;
         $resposta = null;
@@ -213,11 +287,13 @@ class EnviadorDeWebhook
 
             $httpStatus = $response->status();
             $resposta = $this->registro->corpo($response->body());
+            Cache::forget(self::CHAVE_SEM_CONEXAO.$canal->id);
 
             if (! $response->successful()) {
                 $erro = $this->erroHttp($response);
             }
         } catch (ConnectionException $e) {
+            Cache::put(self::CHAVE_SEM_CONEXAO.$canal->id, true, now()->addSeconds(self::SEGUNDOS_SEM_CONEXAO));
             $erro = 'Sem resposta do app (conexão recusada ou tempo esgotado): '.$e->getMessage();
         } catch (Throwable $e) {
             report($e);
@@ -280,6 +356,10 @@ class EnviadorDeWebhook
         ?string $idEventoEnviado = null,
         ?CanalIntegracao $canal = null,
     ): ResultadoEnvio {
+        if ($erro !== null && $canal !== null) {
+            $erro = self::mascararUrl($erro, (string) $canal->webhook_url);
+        }
+
         $gravada = DB::transaction(function () use ($mensagem, $httpStatus, $erro, $resposta, $tentativaUnica, $contaTentativa, $idEventoEnviado): ?IntegracaoMensagem {
             $atual = IntegracaoMensagem::query()->lockForUpdate()->find($mensagem->id);
 
@@ -335,16 +415,51 @@ class EnviadorDeWebhook
         return new ResultadoEnvio($situacao, $httpStatus, $milissegundos, $gravada->ultimo_erro);
     }
 
-    /** D41: notificação de banco aos gestores, no máximo uma por canal por hora. */
+    /**
+     * Troca a URL do canal no texto do erro por URL_MASCARADA: o Guzzle e o
+     * cURL põem a URL inteira na mensagem, e ela pode ter `?token=` ou
+     * `usuario:senha@`. Cobre a URL inteira, sem query string e fragmento, e
+     * as duas com a senha já trocada por `***` (como o Guzzle escreve).
+     */
+    public static function mascararUrl(string $erro, string $url): string
+    {
+        if (blank($url)) {
+            return $erro;
+        }
+
+        $semQuery = (string) preg_replace('/[?#].*$/s', '', $url);
+        $variantes = [];
+
+        foreach ([$url, $semQuery] as $variante) {
+            $variantes[] = $variante;
+            $variantes[] = (string) preg_replace('#^([a-z][a-z0-9+.\-]*://)([^:@/]+):[^@/]*@#i', '$1$2:***@', $variante);
+            $variantes[] = (string) preg_replace('#^([a-z][a-z0-9+.\-]*://)[^@/]+@#i', '$1', $variante);
+        }
+
+        $variantes = array_values(array_unique(array_filter($variantes, fn (string $variante): bool => $variante !== '')));
+        usort($variantes, fn (string $a, string $b): int => mb_strlen($b) <=> mb_strlen($a));
+
+        return str_ireplace($variantes, self::URL_MASCARADA, $erro);
+    }
+
+    /**
+     * D41: notificação de banco aos gestores, no máximo uma por canal por
+     * hora. Um erro ao notificar é só reportado: o resultado do envio já
+     * está gravado.
+     */
     private function avisarFalha(IntegracaoMensagem $mensagem, CanalIntegracao $canal): void
     {
         if (! Cache::add(self::CHAVE_AVISO_FALHA.$canal->id, true, now()->addHour())) {
             return;
         }
 
-        Notification::send(
-            ProducaoService::gestores(),
-            new MensagemIntegracaoFalhouNotification($mensagem, $canal->nome, (string) $mensagem->ultimo_erro),
-        );
+        try {
+            Notification::send(
+                ProducaoService::gestores(),
+                new MensagemIntegracaoFalhouNotification($mensagem, $canal->nome, (string) $mensagem->ultimo_erro),
+            );
+        } catch (Throwable $erro) {
+            report($erro);
+        }
     }
 }

@@ -9,9 +9,15 @@ use App\Enums\StatusPedidoEnum;
 use App\Models\CanalIntegracao;
 use App\Models\IntegracaoMensagem;
 use App\Models\Pedido;
+use App\Services\Integracao\Saida\EnviadorDeWebhook;
+use App\Services\Integracao\Saida\ResultadoEnvio;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
+use Mockery\MockInterface;
+use RuntimeException;
 use Tests\TestCase;
 
 /**
@@ -90,5 +96,50 @@ class EnviarMensagensIntegracaoCommandTest extends TestCase
         $this->assertSame(StatusMensagemEnum::ENVIADO, $emPreparo->refresh()->status);
         $this->assertSame(['pedido.aceito', 'pedido.em_preparo'], Http::recorded()->map(fn (array $par): string => $par[0]->header('X-Evento')[0])->all());
         Http::assertSent(fn (Request $request): bool => $request->header('X-Tentativa')[0] === '2');
+    }
+
+    public function test_segredo_que_nao_decifra_conta_a_tentativa_e_o_lote_segue_com_as_outras(): void
+    {
+        Exceptions::fake();
+        Http::preventStrayRequests();
+        Http::fake([self::URL => Http::response('', 200)]);
+        $corrompido = $this->canal();
+        DB::table('canais_integracao')->where('id', $corrompido->id)->update(['webhook_segredo' => 'nao-e-um-valor-cifrado']);
+        $doCorrompido = $this->pendente($corrompido);
+        $outra = $this->pendente($this->canal());
+
+        $this->artisan('integracao:enviar-mensagens')
+            ->expectsOutput('Enviadas: 1. Reagendadas: 1. Falharam: 0. Puladas: 0.')
+            ->assertSuccessful();
+
+        $doCorrompido->refresh();
+        $this->assertSame(StatusMensagemEnum::PENDENTE, $doCorrompido->status);
+        $this->assertSame(1, $doCorrompido->tentativas);
+        $this->assertNotNull($doCorrompido->ultimo_erro);
+        $this->assertSame(StatusMensagemEnum::ENVIADO, $outra->refresh()->status);
+        Http::assertSentCount(1);
+    }
+
+    public function test_erro_que_escapa_do_enviador_e_reportado_conta_como_falha_e_o_lote_segue(): void
+    {
+        Exceptions::fake();
+        $canal = $this->canal();
+        $primeira = $this->pendente($canal);
+        $this->pendente($canal);
+        $this->mock(EnviadorDeWebhook::class, function (MockInterface $mock) use ($primeira): void {
+            $mock->shouldReceive('enviar')->twice()->andReturnUsing(function (IntegracaoMensagem $mensagem) use ($primeira): ResultadoEnvio {
+                if ($mensagem->is($primeira)) {
+                    throw new RuntimeException('Banco fora do ar');
+                }
+
+                return new ResultadoEnvio(ResultadoEnvio::ENVIADO, 200);
+            });
+        });
+
+        $this->artisan('integracao:enviar-mensagens')
+            ->expectsOutput('Enviadas: 1. Reagendadas: 0. Falharam: 1. Puladas: 0.')
+            ->assertSuccessful();
+
+        Exceptions::assertReported(fn (RuntimeException $erro): bool => $erro->getMessage() === 'Banco fora do ar');
     }
 }

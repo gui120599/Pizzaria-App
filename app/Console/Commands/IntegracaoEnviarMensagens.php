@@ -11,6 +11,7 @@ use App\Services\Integracao\Saida\ResultadoEnvio;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
+use Throwable;
 
 /**
  * Envia os avisos de saída (webhooks) pendentes e vencidos dos canais ativos
@@ -18,6 +19,9 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
  * não conseguiu mandar. Lote limitado e parada depois de LIMITE_SEGUNDOS para
  * não segurar processo PHP (F11). A reserva de cada linha fica no
  * EnviadorDeWebhook, então rodar junto com o job não envia duas vezes.
+ *
+ * Um erro numa mensagem é reportado, conta como falha e o lote segue com as
+ * outras. O comando ignora a trava de "app sem conexão" do envio imediato.
  */
 class IntegracaoEnviarMensagens extends Command
 {
@@ -47,13 +51,18 @@ class IntegracaoEnviarMensagens extends Command
                 break;
             }
 
-            $mensagem = IntegracaoMensagem::find($id);
+            try {
+                $mensagem = IntegracaoMensagem::find($id);
 
-            if ($mensagem === null) {
-                continue;
+                if ($mensagem === null) {
+                    continue;
+                }
+
+                $contagem[$enviador->enviar($mensagem)->situacao]++;
+            } catch (Throwable $erro) {
+                report($erro);
+                $contagem[ResultadoEnvio::FALHOU]++;
             }
-
-            $contagem[$enviador->enviar($mensagem)->situacao]++;
         }
 
         $this->info(sprintf(
