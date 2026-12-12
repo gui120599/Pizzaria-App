@@ -253,6 +253,7 @@ class MensagensIntegracaoFilamentTest extends TestCase
         Http::fake([self::URL => Http::response('', 200)]);
         $primeira = $this->falhou();
         $segunda = $this->falhou();
+        $this->freezeTime();
         $enviado = $this->enviado(['enviado_em' => now()->subHour()]);
         $entrada = $this->entrada();
 
