@@ -26,6 +26,9 @@ use Illuminate\Support\Facades\Auth;
  *   `accept:pedido`, que Gerente e Atendente têm). A policy do canal é só do
  *   Admin porque a tela dele gera tokens, e não serve para a operação.
  * - na página do canal (doCanal()), vale a policy do canal (`update`).
+ *
+ * No Painel de Pedidos só entram os canais fora do modo teste (D48); o canal
+ * de homologação é pausado pela página dele.
  */
 class PausarAppsAction
 {
@@ -45,7 +48,7 @@ class PausarAppsAction
 
     private const TODOS = 'todos';
 
-    /** Painel de Pedidos: escolhe "Todos os apps" ou um canal ativo. */
+    /** Painel de Pedidos: escolhe "Todos os apps" ou um canal ativo fora do modo teste. */
     public static function make(): Action
     {
         return self::base()
@@ -56,7 +59,7 @@ class PausarAppsAction
                 Select::make('canal')
                     ->label('App')
                     ->options(fn (): array => [self::TODOS => 'Todos os apps']
-                        + CanalIntegracao::query()->ativos()->orderBy('nome')->pluck('nome', 'id')->all())
+                        + CanalIntegracao::query()->ativos()->deProducao()->orderBy('nome')->pluck('nome', 'id')->all())
                     ->default(self::TODOS)
                     ->selectablePlaceholder(false)
                     ->required(),
@@ -65,6 +68,7 @@ class PausarAppsAction
             ->action(function (array $data): void {
                 $canais = CanalIntegracao::query()
                     ->ativos()
+                    ->deProducao()
                     ->when($data['canal'] !== self::TODOS, fn ($query) => $query->whereKey($data['canal']))
                     ->orderBy('nome')
                     ->get();

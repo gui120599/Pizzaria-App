@@ -14,7 +14,9 @@ use Throwable;
  * Registra em integracao_mensagens as requisições dos apps parceiros (D11):
  * toda requisição que não é consulta (GET/HEAD) e toda resposta ≥ 400,
  * inclusive o 401 sem canal e o 429 do limite. Consultas bem-sucedidas
- * (polling de catálogo e loja) não são gravadas.
+ * (polling de catálogo e loja) não são gravadas, a não ser que o canal
+ * autenticado esteja em modo teste (D50): na homologação toda requisição vira
+ * mensagem, para o checklist e para depurar com o parceiro.
  *
  * Roda por fora do AutenticaCanalIntegracao e do throttle para enxergar as
  * respostas deles. Falha ao gravar o registro nunca derruba a resposta.
@@ -36,7 +38,7 @@ class RegistraMensagemIntegracao
     {
         $response = $next($request);
 
-        if (in_array($request->method(), ['GET', 'HEAD'], true) && $response->getStatusCode() < 400) {
+        if ($this->consultaSemRegistro($request, $response)) {
             return $response;
         }
 
@@ -53,6 +55,18 @@ class RegistraMensagemIntegracao
         }
 
         return $response;
+    }
+
+    /** Consulta (GET/HEAD) bem-sucedida de canal fora do modo teste (D11, D50). */
+    private function consultaSemRegistro(Request $request, Response $response): bool
+    {
+        if (! in_array($request->method(), ['GET', 'HEAD'], true) || $response->getStatusCode() >= 400) {
+            return false;
+        }
+
+        $canal = $request->attributes->get(AutenticaCanalIntegracao::ATRIBUTO);
+
+        return ! ($canal instanceof CanalIntegracao && $canal->modo_teste);
     }
 
     /**

@@ -33,7 +33,14 @@ use RuntimeException;
  * esbarrar no índice único (dois POST iguais ao mesmo tempo), relê e devolve
  * o pedido gravado pela outra requisição.
  *
+ * Canal em modo teste (Fase 4, D45): a mesma validação, tradução,
+ * idempotência e alertas, mas grava só o PedidoExterno (`teste = true`,
+ * `pedido_id` nulo, aguardando aceite) com o resumo legível dos itens em
+ * `itens_resumo`. Nada de pedido, cliente, itens, histórico, comissão ou
+ * produção no ERP.
+ *
  * @phpstan-import-type Alerta from ItensTraduzidos
+ * @phpstan-import-type LinhaResumo from PedidoExterno
  */
 class CriadorDePedidoExterno
 {
@@ -60,9 +67,14 @@ class CriadorDePedidoExterno
         }
 
         $traduzidos = $this->tradutor->traduzir($canal, $dados);
-        $linhas = $this->ratearDesconto($traduzidos->linhas, (float) ($dados['valores']['desconto'] ?? 0));
 
         try {
+            if ($canal->modo_teste) {
+                return DB::transaction(fn (): ResultadoPedidoExterno => $this->gravarTeste($canal, $dados, $traduzidos));
+            }
+
+            $linhas = $this->ratearDesconto($traduzidos->linhas, (float) ($dados['valores']['desconto'] ?? 0));
+
             return DB::transaction(fn (): ResultadoPedidoExterno => $this->gravar($canal, $dados, $linhas, $traduzidos->alertas));
         } catch (UniqueConstraintViolationException $e) {
             return $this->existente($canal, $idExterno) ?? throw $e;
@@ -116,21 +128,9 @@ class CriadorDePedidoExterno
         ]);
 
         $pedidoExterno = PedidoExterno::create([
+            ...$this->dadosDoApp($canal, $dados, $alertas),
             'pedido_id' => $pedido->id,
-            'canal_id' => $canal->id,
-            'id_externo' => (string) $dados['id_externo'],
             'status_externo' => StatusExternoPedido::de($pedido),
-            'status_atualizado_em' => now(),
-            'cliente_nome' => $nome,
-            'cliente_telefone' => $telefone,
-            'valor_subtotal' => (float) $dados['valores']['subtotal'],
-            'valor_desconto' => (float) ($dados['valores']['desconto'] ?? 0),
-            'taxa_entrega_app' => (float) ($dados['valores']['taxa_entrega'] ?? 0),
-            'valor_pago_online' => (float) $dados['pagamento']['valor'],
-            'metodo_pagamento' => $metodo,
-            'alertas' => $alertas,
-            'payload_original' => $dados,
-            'criado_no_app_em' => filled($dados['criado_em'] ?? null) ? Carbon::parse((string) $dados['criado_em']) : null,
         ]);
 
         foreach ($linhas as $linha) {
@@ -141,6 +141,82 @@ class CriadorDePedidoExterno
         $this->conferirTotal($totais['total'], $dados);
 
         return new ResultadoPedidoExterno($pedido->refresh(), $pedidoExterno, criado: true);
+    }
+
+    /**
+     * Pedido de teste (D45): só o PedidoExterno, aguardando aceite, com o
+     * resumo dos itens traduzidos.
+     *
+     * @param  array<string, mixed>  $dados
+     */
+    private function gravarTeste(CanalIntegracao $canal, array $dados, ItensTraduzidos $traduzidos): ResultadoPedidoExterno
+    {
+        $pedidoExterno = PedidoExterno::create([
+            ...$this->dadosDoApp($canal, $dados, $traduzidos->alertas),
+            'pedido_id' => null,
+            'teste' => true,
+            'status_externo' => StatusExternoPedido::AGUARDANDO_ACEITE,
+            'itens_resumo' => array_map($this->resumo(...), $traduzidos->linhas),
+        ]);
+
+        return new ResultadoPedidoExterno(null, $pedidoExterno, criado: true);
+    }
+
+    /**
+     * Colunas do PedidoExterno que vêm do corpo do POST, iguais no pedido
+     * real e no de teste.
+     *
+     * @param  array<string, mixed>  $dados
+     * @param  list<Alerta>  $alertas
+     * @return array<string, mixed>
+     */
+    private function dadosDoApp(CanalIntegracao $canal, array $dados, array $alertas): array
+    {
+        return [
+            'canal_id' => $canal->id,
+            'id_externo' => (string) $dados['id_externo'],
+            'status_atualizado_em' => now(),
+            'cliente_nome' => trim((string) $dados['cliente']['nome']),
+            'cliente_telefone' => filled($dados['cliente']['telefone'] ?? null) ? trim((string) $dados['cliente']['telefone']) : null,
+            'valor_subtotal' => (float) $dados['valores']['subtotal'],
+            'valor_desconto' => (float) ($dados['valores']['desconto'] ?? 0),
+            'taxa_entrega_app' => (float) ($dados['valores']['taxa_entrega'] ?? 0),
+            'valor_pago_online' => (float) $dados['pagamento']['valor'],
+            'metodo_pagamento' => filled($dados['pagamento']['metodo'] ?? null) ? trim((string) $dados['pagamento']['metodo']) : null,
+            'alertas' => $alertas,
+            'payload_original' => $dados,
+            'criado_no_app_em' => filled($dados['criado_em'] ?? null) ? Carbon::parse((string) $dados['criado_em']) : null,
+        ];
+    }
+
+    /**
+     * Linha traduzida em texto para a tela do simulador: produto, sabores
+     * (com o rótulo da fração), adicionais e respostas, quantidade e o valor
+     * da linha como o app cobrou (sem o rateio do desconto).
+     *
+     * @return LinhaResumo
+     */
+    private function resumo(LinhaPrecificada $linha): array
+    {
+        $atributos = $linha->atributos;
+        $sabores = array_map(
+            fn (array $sabor): string => $sabor['rotulo'] !== '' ? "{$sabor['nome']} ({$sabor['rotulo']})" : $sabor['nome'],
+            $atributos['item_pedido_sabores'] ?? [],
+        );
+        $adicionais = array_map(fn (array $adicional): string => "Adicional: {$adicional['nome']}", $linha->adicionais);
+        $respostas = array_map(
+            fn (array $resposta): string => $resposta['pergunta'].': '.implode(', ', array_column($resposta['opcoes'], 'nome')),
+            $atributos['item_pedido_respostas'] ?? [],
+        );
+
+        return [
+            'produto' => $linha->produto->nomeExibicao(),
+            'sabores' => $sabores,
+            'opcoes' => [...$respostas, ...$adicionais],
+            'quantidade' => $linha->quantidade(),
+            'valor' => round($linha->valor(), 2),
+            'observacao' => $atributos['item_pedido_observacao'] ?? null,
+        ];
     }
 
     /**

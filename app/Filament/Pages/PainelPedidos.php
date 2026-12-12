@@ -304,8 +304,9 @@ class PainelPedidos extends Page implements HasActions
     // ─────────────────────────────────────────────────────────────────────────
 
     /**
-     * Canais ativos de app de delivery, para a visibilidade de "Pausar apps" e
-     * "Retomar apps" e o aviso de pausa: uma query por render, compartilhada.
+     * Canais ativos de app de delivery fora do modo teste (D48), para a
+     * visibilidade de "Pausar apps" e "Retomar apps" e o aviso de pausa: uma
+     * query por render, compartilhada.
      * O poll sem mudança (skipRender) não a refaz; quem esconde o aviso quando
      * a pausa vence é o Alpine (ver a view).
      *
@@ -316,6 +317,7 @@ class PainelPedidos extends Page implements HasActions
     {
         return CanalIntegracao::query()
             ->ativos()
+            ->deProducao()
             ->orderBy('nome')
             ->get(['id', 'nome', 'fechado_ate']);
     }

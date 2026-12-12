@@ -19,7 +19,10 @@ use Illuminate\Support\Facades\Auth;
  */
 class RetomarAppsAction
 {
-    /** Painel de Pedidos: todos os canais pausados. */
+    /**
+     * Painel de Pedidos: todos os canais pausados fora do modo teste (D48: o
+     * canal de homologação é retomado pela página dele).
+     */
     public static function make(): Action
     {
         return self::base()
@@ -27,6 +30,7 @@ class RetomarAppsAction
             ->authorize(fn (): bool => (bool) Auth::user()?->can('accept', Pedido::class))
             ->modalHeading('Retomar os apps de delivery')
             ->action(fn () => self::retomar(CanalIntegracao::query()
+                ->deProducao()
                 ->where('fechado_ate', '>', now())
                 ->orderBy('nome')
                 ->get()));

@@ -33,6 +33,9 @@ use Illuminate\Support\Str;
  * (estaCancelando), e o PedidoExternoStatusObserver não publica. Quando o app
  * pede e o ERP não cancela (409), a decisão posterior da equipe gera o evento
  * normalmente.
+ *
+ * Pedido de teste (D45, solicitarTeste): a mesma regra sobre o próprio
+ * `status_externo`, sem pedido no ERP e sem evento.
  */
 class CancelamentoPedidoExterno
 {
@@ -50,6 +53,10 @@ class CancelamentoPedidoExterno
     public function solicitar(PedidoExterno $pedidoExterno, ?string $motivo): bool
     {
         $motivo = filled($motivo) ? Str::limit(trim((string) $motivo), 255, '') : null;
+
+        if ($pedidoExterno->ehTeste()) {
+            return $this->solicitarTeste($pedidoExterno, $motivo);
+        }
 
         return DB::transaction(function () use ($pedidoExterno, $motivo): bool {
             $pedido = Pedido::whereKey($pedidoExterno->pedido_id)->lockForUpdate()->firstOrFail();
@@ -85,6 +92,55 @@ class CancelamentoPedidoExterno
 
             return $cancelado;
         });
+    }
+
+    /**
+     * D26 sobre o `status_externo` do pedido de teste: `aguardando_aceite` e
+     * `aceito` cancelam (`cancelado`, motivo do app em `motivo_externo`);
+     * `recusado` e `cancelado` não mudam nada; de `em_preparo` em diante não
+     * cancela e registra o pedido de cancelamento como no pedido real. Sem
+     * evento (D35: a resposta 200 já é a confirmação).
+     */
+    private function solicitarTeste(PedidoExterno $pedidoExterno, ?string $motivo): bool
+    {
+        return DB::transaction(function () use ($pedidoExterno, $motivo): bool {
+            $registro = PedidoExterno::whereKey($pedidoExterno->id)->lockForUpdate()->firstOrFail();
+            $status = (string) $registro->status_externo;
+
+            if (in_array($status, [StatusExternoPedido::CANCELADO, StatusExternoPedido::RECUSADO], true)) {
+                return true;
+            }
+
+            if ($motivo !== null) {
+                $registro->motivo_externo = $motivo;
+            }
+
+            $registro->cancelamento_solicitado_em ??= now();
+            $cancelado = in_array($status, [StatusExternoPedido::AGUARDANDO_ACEITE, StatusExternoPedido::ACEITO], true);
+
+            if ($cancelado) {
+                $registro->status_externo = StatusExternoPedido::CANCELADO;
+                $registro->status_atualizado_em = now();
+            } else {
+                $this->registrarSolicitacao($registro, $motivo, self::statusEquivalente($status));
+            }
+
+            $registro->save();
+
+            return $cancelado;
+        });
+    }
+
+    /** Status do ERP que corresponde ao status do contrato, para o texto do alerta do pedido de teste. */
+    private static function statusEquivalente(string $statusExterno): ?StatusPedidoEnum
+    {
+        return match ($statusExterno) {
+            StatusExternoPedido::EM_PREPARO => StatusPedidoEnum::PREPARANDO,
+            StatusExternoPedido::PRONTO => StatusPedidoEnum::PRONTO,
+            StatusExternoPedido::RETIRADO => StatusPedidoEnum::ENTREGUE,
+            StatusExternoPedido::CONCLUIDO => StatusPedidoEnum::FINALIZADO,
+            default => null,
+        };
     }
 
     /**

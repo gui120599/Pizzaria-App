@@ -53,6 +53,12 @@ class PedidoExternoFactory extends Factory
         return $this->state(['canal_id' => $canal->id]);
     }
 
+    /** Pedido de canal em modo teste (D45): sem pedido no ERP. */
+    public function deTeste(): static
+    {
+        return $this->state(['pedido_id' => null, 'teste' => true, 'itens_resumo' => []]);
+    }
+
     public function doPedido(Pedido $pedido): static
     {
         return $this->state(['pedido_id' => $pedido->id]);

@@ -192,8 +192,8 @@ class PainelPedidosAppParceiroTest extends TestCase
 
     public function test_card_mostra_canal_pago_no_app_teste_e_alertas(): void
     {
-        $this->canal->update(['modo_teste' => true]);
         $pedido = $this->pedidoDoApp();
+        $this->canal->update(['modo_teste' => true]);
         $this->externo($pedido)->update(['alertas' => [
             ['tipo' => 'divergencia_preco', 'mensagem' => 'Calabresa: preço enviado R$ 50,00, preço do canal R$ 55,00.', 'item' => 0],
             ['tipo' => CancelamentoPedidoExterno::ALERTA_CANCELAMENTO_SOLICITADO, 'mensagem' => 'O app pediu o cancelamento depois do início do preparo.'],

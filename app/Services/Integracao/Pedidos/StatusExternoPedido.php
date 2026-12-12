@@ -38,12 +38,17 @@ class StatusExternoPedido
     /**
      * EM TRANSPORTE não acontece em pedido de app (sem opção de entrega, D16);
      * se acontecer, o pedido já saiu da loja, então vale como "retirado".
-     */
-    /**
+     *
+     * Pedido de teste (D45) não é recalculado: devolve o próprio status_externo.
+     *
      * @param  PedidoExterno|null  $pedidoExterno  os dados do app do pedido; null lê pela relação
      */
     public static function de(Pedido $pedido, ?PedidoExterno $pedidoExterno = null): string
     {
+        if ($pedidoExterno?->ehTeste()) {
+            return (string) $pedidoExterno->status_externo;
+        }
+
         return match (StatusPedidoEnum::from((string) $pedido->pedido_status)) {
             StatusPedidoEnum::INICIADO => self::AGUARDANDO_ACEITE,
             StatusPedidoEnum::ABERTO => self::ACEITO,

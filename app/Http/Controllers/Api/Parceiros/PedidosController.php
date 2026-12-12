@@ -25,8 +25,14 @@ use Symfony\Component\HttpFoundation\Response;
  * O pedido é sempre procurado dentro do canal autenticado: id de outro canal
  * dá 404. Pedido excluído no ERP (soft delete) dá 409 pedido_indisponivel nas
  * três rotas. O POST passa ao criador só os campos validados pelo Form
- * Request (que também é o que vai para payload_original). Quando a requisição é de um pedido, o id vai para o registro da
- * mensagem (RegistraMensagemIntegracao::ATRIBUTO_PEDIDO).
+ * Request (que também é o que vai para payload_original). Quando a requisição
+ * é de um pedido, o id vai para o registro da mensagem
+ * (RegistraMensagemIntegracao::ATRIBUTO_PEDIDO).
+ *
+ * Pedido de teste (canal em modo teste, D45): não tem pedido no ERP. As três
+ * rotas respondem com o mesmo corpo, com `pedido_id` nulo, e a mensagem fica
+ * sem pedido. O cancelamento segue a D26 sobre o próprio `status_externo`
+ * (CancelamentoPedidoExterno).
  */
 class PedidosController extends Controller
 {
@@ -49,14 +55,14 @@ class PedidosController extends Controller
             $resultado = $criador->criar($canal, $dados->validated());
         }
 
-        $this->vincularMensagemAoPedido($resultado->pedido->id);
+        $this->vincularMensagemAoPedido($resultado->pedido?->id);
 
-        if ($resultado->pedido->trashed()) {
+        if ($resultado->pedido?->trashed()) {
             return $this->pedidoIndisponivel();
         }
 
         return $this->json([
-            'pedido_id' => $resultado->pedido->id,
+            'pedido_id' => $resultado->pedido?->id,
             'id_externo' => $resultado->pedidoExterno->id_externo,
             'status' => $resultado->pedidoExterno->status_externo,
             'alertas' => $resultado->pedidoExterno->alertas ?? [],
@@ -71,6 +77,7 @@ class PedidosController extends Controller
     public function show(Request $request, string $idExterno): JsonResponse
     {
         $pedidoExterno = $this->pedidoDoCanal($request, $idExterno);
+        $this->vincularMensagemAoPedido($pedidoExterno->pedido_id);
         $pedidoExterno->sincronizarStatus();
 
         return $this->json(SituacaoPedidoExterno::de($pedidoExterno));
@@ -105,11 +112,11 @@ class PedidosController extends Controller
             ->with('pedido')
             ->first();
 
-        if ($pedidoExterno === null || $pedidoExterno->pedido === null) {
+        if ($pedidoExterno === null || (! $pedidoExterno->ehTeste() && $pedidoExterno->pedido === null)) {
             throw new HttpResponseException($this->erro(Response::HTTP_NOT_FOUND, 'nao_encontrado', "Pedido {$idExterno} não encontrado neste canal."));
         }
 
-        if ($pedidoExterno->pedido->trashed()) {
+        if ($pedidoExterno->pedido?->trashed()) {
             throw new HttpResponseException($this->pedidoIndisponivel());
         }
 
@@ -128,9 +135,10 @@ class PedidosController extends Controller
 
     /**
      * Na requisição do container (a mesma que passa pelos middlewares), e não
-     * no Form Request, que é uma cópia com atributos próprios.
+     * no Form Request, que é uma cópia com atributos próprios. Pedido de
+     * teste não tem pedido no ERP: a mensagem fica sem.
      */
-    private function vincularMensagemAoPedido(int $pedidoId): void
+    private function vincularMensagemAoPedido(?int $pedidoId): void
     {
         request()->attributes->set(RegistraMensagemIntegracao::ATRIBUTO_PEDIDO, $pedidoId);
     }

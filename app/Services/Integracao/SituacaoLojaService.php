@@ -11,6 +11,11 @@ use App\Models\HorarioFuncionamento;
  * à mão (`fechado_ate` no futuro, D39: ação "Pausar apps") e o horário de
  * funcionamento permitir. O POST /pedidos (409 loja_fechada) e os eventos
  * `loja.*` (VigiaDoCanal) usam este mesmo service.
+ *
+ * Canal em modo teste (D48): aberto sempre que ativo e não pausado, sem olhar
+ * o horário de funcionamento, para o parceiro homologar a qualquer hora. A
+ * pausa do ERP continua fechando a loja (é como o parceiro testa o 409
+ * loja_fechada e os eventos `loja.*`).
  */
 class SituacaoLojaService
 {
@@ -28,7 +33,7 @@ class SituacaoLojaService
     public function para(CanalIntegracao $canal): array
     {
         $pausado = $canal->estaPausado();
-        $aberta = $canal->ativo && ! $pausado && HorarioFuncionamento::estaAberto();
+        $aberta = $canal->ativo && ! $pausado && ($canal->modo_teste || HorarioFuncionamento::estaAberto());
 
         return [
             'aberta' => $aberta,
@@ -46,9 +51,16 @@ class SituacaoLojaService
      * 20:30"); senão, no próximo horário depois dele. "Logo depois" (um
      * segundo) porque a pausa até o fim do expediente termina no minuto exato
      * do fechamento, que o horário ainda conta como aberto.
+     *
+     * Canal em modo teste (D48) abre no fim da pausa; fechado sem pausa, só
+     * por estar inativo, não tem previsão.
      */
     private function proximaAbertura(CanalIntegracao $canal, bool $pausado): ?string
     {
+        if ($canal->modo_teste) {
+            return $pausado ? HorarioFuncionamento::rotuloDoDia($canal->fechado_ate).' às '.$canal->fechado_ate->format('H:i') : null;
+        }
+
         if (! $pausado) {
             return HorarioFuncionamento::proximoHorario();
         }

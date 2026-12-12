@@ -116,4 +116,14 @@ class CanalIntegracao extends Model
     {
         return $query->where('ativo', true);
     }
+
+    /**
+     * Canais fora do modo teste: os da operação. O "Pausar apps" e o
+     * "Retomar apps" do Painel de Pedidos e o aviso de pausa só olham estes
+     * (D48), para a operação não mexer sem querer num canal de homologação.
+     */
+    public function scopeDeProducao(Builder $query): Builder
+    {
+        return $query->where('modo_teste', false);
+    }
 }

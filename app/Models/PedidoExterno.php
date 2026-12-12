@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Services\Integracao\Pedidos\StatusExternoPedido;
 use Database\Factories\PedidoExternoFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -14,6 +15,14 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * (StatusExternoPedido), valores como o app mandou e o payload original.
  * Um por pedido; (canal_id, id_externo) é único e garante a idempotência do
  * POST /pedidos. Todas as colunas são gravadas pelos serviços da integração.
+ *
+ * Pedido de teste (Fase 4, D45): recebido por um canal em modo teste, não
+ * tem pedido no ERP (`pedido_id` nulo, `teste = true`). O status dele é o
+ * próprio `status_externo` (não há pedido de onde calcular) e os itens
+ * traduzidos ficam em `itens_resumo` para a tela. O `teste` é do pedido,
+ * gravado na criação (D49): mudar o modo teste do canal não o altera.
+ *
+ * @phpstan-type LinhaResumo array{produto: string, sabores: list<string>, opcoes: list<string>, quantidade: float, valor: float, observacao: ?string}
  */
 class PedidoExterno extends Model
 {
@@ -25,6 +34,7 @@ class PedidoExterno extends Model
     protected $fillable = [
         'pedido_id',
         'canal_id',
+        'teste',
         'id_externo',
         'status_externo',
         'status_atualizado_em',
@@ -39,6 +49,7 @@ class PedidoExterno extends Model
         'motivo_externo',
         'cancelamento_solicitado_em',
         'alertas',
+        'itens_resumo',
         'payload_original',
         'criado_no_app_em',
     ];
@@ -46,6 +57,7 @@ class PedidoExterno extends Model
     protected function casts(): array
     {
         return [
+            'teste' => 'boolean',
             'status_atualizado_em' => 'datetime',
             'valor_subtotal' => 'decimal:2',
             'valor_desconto' => 'decimal:2',
@@ -54,6 +66,7 @@ class PedidoExterno extends Model
             'tempo_estimado_minutos' => 'integer',
             'cancelamento_solicitado_em' => 'datetime',
             'alertas' => 'array',
+            'itens_resumo' => 'array',
             'payload_original' => 'array',
             'criado_no_app_em' => 'datetime',
         ];
@@ -77,6 +90,30 @@ class PedidoExterno extends Model
     }
 
     /**
+     * @param  Builder<PedidoExterno>  $query
+     * @return Builder<PedidoExterno>
+     */
+    public function scopeTeste(Builder $query): Builder
+    {
+        return $query->where('teste', true);
+    }
+
+    /**
+     * @param  Builder<PedidoExterno>  $query
+     * @return Builder<PedidoExterno>
+     */
+    public function scopeReais(Builder $query): Builder
+    {
+        return $query->where('teste', false);
+    }
+
+    /** Pedido de canal em modo teste, sem pedido no ERP (D45). */
+    public function ehTeste(): bool
+    {
+        return (bool) $this->teste;
+    }
+
+    /**
      * Põe em status_externo o status do contrato que corresponde ao pedido
      * (StatusExternoPedido) e, se mudou, marca status_atualizado_em.
      *
@@ -85,10 +122,17 @@ class PedidoExterno extends Model
      * Idempotente: as chamadas explícitas dos endpoints (consulta e
      * cancelamento) ficam como rede de segurança.
      *
+     * Pedido de teste não tem pedido de onde calcular: o status_externo é a
+     * própria fonte (D45) e nada muda aqui.
+     *
      * @return bool se o status mudou
      */
     public function sincronizarStatus(?Pedido $pedido = null): bool
     {
+        if ($this->ehTeste()) {
+            return false;
+        }
+
         $status = StatusExternoPedido::de($pedido ?? $this->pedido, $this);
 
         if ($status === $this->status_externo) {
