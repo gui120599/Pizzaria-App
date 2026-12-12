@@ -167,6 +167,34 @@ class MensagensIntegracaoFilamentTest extends TestCase
         $this->assertSame('2', IntegracaoMensagemResource::getNavigationBadge());
     }
 
+    public function test_badge_e_reenviar_falhas_deixam_de_fora_o_evento_de_teste_que_falhou(): void
+    {
+        Http::fake([self::URL => Http::response('', 200)]);
+        $testeQueFalhou = IntegracaoMensagem::factory()->saida(EventoIntegracaoEnum::TESTE_PING)->falhou()->create(['canal_id' => $this->canal->id]);
+
+        $this->assertNull(IntegracaoMensagemResource::getNavigationBadge());
+
+        $falhou = $this->falhou();
+        $this->assertSame('1', IntegracaoMensagemResource::getNavigationBadge());
+
+        Livewire::test(ListMensagensIntegracao::class)
+            ->selectTableRecords([$testeQueFalhou->id, $falhou->id])
+            ->callAction(TestAction::make('reenviarFalhas')->table()->bulk())
+            ->assertNotified('Avisos reenviados');
+
+        $this->assertSame(StatusMensagemEnum::ENVIADO, $falhou->refresh()->status);
+        $this->assertSame(StatusMensagemEnum::FALHOU, $testeQueFalhou->refresh()->status);
+        Http::assertSentCount(1);
+    }
+
+    public function test_titulo_e_breadcrumb_da_lista_comecam_com_maiuscula(): void
+    {
+        $lista = Livewire::test(ListMensagensIntegracao::class)->instance();
+
+        $this->assertSame('Mensagens de integração', $lista->getTitle());
+        $this->assertContains('Mensagens de integração', $lista->getBreadcrumbs());
+    }
+
     public function test_reenviar_uma_falhou_envia_de_novo_com_o_mesmo_id_evento(): void
     {
         Http::fake([self::URL => Http::response(['ok' => true], 200)]);

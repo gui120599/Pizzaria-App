@@ -2,8 +2,6 @@
 
 namespace App\Filament\Resources\MensagensIntegracao;
 
-use App\Enums\DirecaoMensagemEnum;
-use App\Enums\StatusMensagemEnum;
 use App\Filament\Resources\MensagensIntegracao\Pages\ListMensagensIntegracao;
 use App\Filament\Resources\MensagensIntegracao\Pages\ViewIntegracaoMensagem;
 use App\Filament\Resources\MensagensIntegracao\Schemas\IntegracaoMensagemInfolist;
@@ -33,7 +31,7 @@ class IntegracaoMensagemResource extends Resource
 
     protected static ?string $modelLabel = 'mensagem de integração';
 
-    protected static ?string $pluralModelLabel = 'mensagens de integração';
+    protected static ?string $pluralModelLabel = 'Mensagens de integração';
 
     /** Sem isso o Filament escreve "Mensagens De Integração" (mesmo padrão do CanalIntegracaoResource). */
     protected static bool $hasTitleCaseModelLabel = false;
@@ -46,15 +44,13 @@ class IntegracaoMensagemResource extends Resource
     protected static ?string $slug = 'mensagens-integracao';
 
     /**
-     * Avisos de saída que falharam. Contagem pelo índice (status,
+     * Avisos de saída que falharam, sem o evento de teste
+     * (IntegracaoMensagem::scopeFalhasDeAviso). Contagem pelo índice (status,
      * proxima_tentativa_em); null esconde o badge quando não há falha.
      */
     public static function getNavigationBadge(): ?string
     {
-        $falhas = IntegracaoMensagem::query()
-            ->where('status', StatusMensagemEnum::FALHOU->value)
-            ->where('direcao', DirecaoMensagemEnum::SAIDA->value)
-            ->count();
+        $falhas = IntegracaoMensagem::query()->falhasDeAviso()->count();
 
         return $falhas > 0 ? (string) $falhas : null;
     }

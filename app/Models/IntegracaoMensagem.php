@@ -3,8 +3,10 @@
 namespace App\Models;
 
 use App\Enums\DirecaoMensagemEnum;
+use App\Enums\EventoIntegracaoEnum;
 use App\Enums\StatusMensagemEnum;
 use Database\Factories\IntegracaoMensagemFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -63,5 +65,30 @@ class IntegracaoMensagem extends Model
     public function pedido(): BelongsTo
     {
         return $this->belongsTo(Pedido::class, 'pedido_id');
+    }
+
+    /**
+     * Avisos de saída que falharam e pedem atenção (badge da tela, "Reenviar
+     * falhas"). O `teste.ping` fica de fora: é tentativa única por natureza
+     * (D42), o resultado já aparece na hora para quem testou, e um teste que
+     * falhou não deve inflar o contador para sempre.
+     *
+     * @param  Builder<IntegracaoMensagem>  $query
+     * @return Builder<IntegracaoMensagem>
+     */
+    public function scopeFalhasDeAviso(Builder $query): Builder
+    {
+        return $query
+            ->where('direcao', DirecaoMensagemEnum::SAIDA->value)
+            ->where('status', StatusMensagemEnum::FALHOU->value)
+            ->where('tipo', '<>', EventoIntegracaoEnum::TESTE_PING->value);
+    }
+
+    /** Se é um aviso de saída que falhou e pede atenção (mesma regra de scopeFalhasDeAviso). */
+    public function contaComoFalhaDeAviso(): bool
+    {
+        return $this->direcao === DirecaoMensagemEnum::SAIDA
+            && $this->status === StatusMensagemEnum::FALHOU
+            && $this->tipo !== EventoIntegracaoEnum::TESTE_PING->value;
     }
 }

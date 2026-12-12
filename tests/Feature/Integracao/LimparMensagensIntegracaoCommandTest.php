@@ -3,6 +3,7 @@
 namespace Tests\Feature\Integracao;
 
 use App\Console\Commands\IntegracaoLimparMensagens;
+use App\Enums\EventoIntegracaoEnum;
 use App\Enums\StatusMensagemEnum;
 use App\Models\CanalIntegracao;
 use App\Models\IntegracaoMensagem;
@@ -33,9 +34,9 @@ class LimparMensagensIntegracaoCommandTest extends TestCase
         $factory = IntegracaoMensagem::factory()->state(['canal_id' => $this->canal->id, 'created_at' => $criadaEm, 'updated_at' => $criadaEm]);
 
         return [
-            'saida_enviado' => $factory->saida()->create(),
-            'saida_pendente' => $factory->saida()->pendente()->create(),
-            'saida_falhou' => $factory->saida()->falhou()->create(),
+            'saida_enviado' => $factory->saida(EventoIntegracaoEnum::LOJA_FECHADA)->create(),
+            'saida_pendente' => $factory->saida(EventoIntegracaoEnum::LOJA_FECHADA)->pendente()->create(),
+            'saida_falhou' => $factory->saida(EventoIntegracaoEnum::LOJA_FECHADA)->falhou()->create(),
             'entrada_recebido' => $factory->create(),
             'entrada_rejeitado' => $factory->create(['status' => StatusMensagemEnum::REJEITADO, 'http_status' => 422]),
             'entrada_sem_canal' => $factory->create(['canal_id' => null, 'tipo' => 'autenticacao.falhou', 'status' => StatusMensagemEnum::REJEITADO, 'http_status' => 401]),
@@ -75,5 +76,23 @@ class LimparMensagensIntegracaoCommandTest extends TestCase
 
         $this->assertSame(1, IntegracaoMensagem::query()->count());
         $this->assertModelExists($recente);
+    }
+
+    public function test_apaga_o_evento_de_teste_antigo_em_qualquer_status(): void
+    {
+        $antiga = now()->subDays(91);
+        $recente = now()->subDays(89);
+        $teste = IntegracaoMensagem::factory()->saida(EventoIntegracaoEnum::TESTE_PING)->state(['canal_id' => $this->canal->id]);
+        $testeFalhouAntigo = $teste->falhou()->create(['created_at' => $antiga]);
+        $testePendenteAntigo = $teste->pendente()->create(['created_at' => $antiga]);
+        $testeFalhouRecente = $teste->falhou()->create(['created_at' => $recente]);
+        $avisoFalhouAntigo = IntegracaoMensagem::factory()->saida(EventoIntegracaoEnum::LOJA_FECHADA)->falhou()->create(['canal_id' => $this->canal->id, 'created_at' => $antiga]);
+
+        $this->artisan('integracao:limpar-mensagens')->assertSuccessful();
+
+        $this->assertModelMissing($testeFalhouAntigo);
+        $this->assertModelMissing($testePendenteAntigo);
+        $this->assertModelExists($testeFalhouRecente);
+        $this->assertModelExists($avisoFalhouAntigo);
     }
 }

@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Enums\DirecaoMensagemEnum;
+use App\Enums\EventoIntegracaoEnum;
 use App\Enums\StatusMensagemEnum;
 use App\Models\IntegracaoMensagem;
 use Carbon\CarbonInterface;
@@ -12,7 +13,9 @@ use Illuminate\Database\Eloquent\Builder;
 /**
  * Retenção de integracao_mensagens (D44): apaga, com mais de `--dias`, os
  * avisos de saída `enviado` e as requisições de entrada `recebido` e
- * `rejeitado`. `pendente` e `falhou` ficam, porque ainda pedem atenção. O
+ * `rejeitado`. `pendente` e `falhou` ficam, porque ainda pedem atenção,
+ * exceto o evento de teste (`teste.ping`), apagado em qualquer status: um
+ * teste que falhou não pede atenção depois de tanto tempo. O
  * pedido de app guarda o próprio `payload_original` em pedidos_externos.
  * Apaga em lotes de LOTE para não segurar a tabela travada.
  */
@@ -57,6 +60,9 @@ class IntegracaoLimparMensagens extends Command
                     ->where('status', StatusMensagemEnum::ENVIADO->value))
                 ->orWhere(fn (Builder $entrada): Builder => $entrada
                     ->where('direcao', DirecaoMensagemEnum::ENTRADA->value)
-                    ->whereIn('status', [StatusMensagemEnum::RECEBIDO->value, StatusMensagemEnum::REJEITADO->value])));
+                    ->whereIn('status', [StatusMensagemEnum::RECEBIDO->value, StatusMensagemEnum::REJEITADO->value]))
+                ->orWhere(fn (Builder $teste): Builder => $teste
+                    ->where('direcao', DirecaoMensagemEnum::SAIDA->value)
+                    ->where('tipo', EventoIntegracaoEnum::TESTE_PING->value)));
     }
 }

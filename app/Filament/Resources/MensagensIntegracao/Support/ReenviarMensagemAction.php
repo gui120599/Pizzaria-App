@@ -49,7 +49,7 @@ class ReenviarMensagemAction
             });
     }
 
-    /** Ação em lote: reenvia só as saídas `falhou` entre as selecionadas. */
+    /** Ação em lote: reenvia só as saídas `falhou` entre as selecionadas, sem o evento de teste. */
     public static function falhasEmLote(): BulkAction
     {
         return BulkAction::make('reenviarFalhas')
@@ -59,7 +59,7 @@ class ReenviarMensagemAction
             ->authorize('reenviar')
             ->requiresConfirmation()
             ->modalHeading('Reenviar os avisos que falharam?')
-            ->modalDescription('Entre as selecionadas, só os avisos de saída que falharam são reenviados, cada um com o mesmo id_evento.')
+            ->modalDescription('Entre as selecionadas, só os avisos de saída que falharam são reenviados, cada um com o mesmo id_evento. O evento de teste fica de fora: envie outro pelo canal.')
             ->modalSubmitActionLabel('Reenviar')
             ->deselectRecordsAfterCompletion()
             ->action(function (Collection $records): void {
@@ -77,8 +77,7 @@ class ReenviarMensagemAction
     private static function reenviarFalhas(Collection $mensagens): void
     {
         $falhas = $mensagens
-            ->filter(fn (IntegracaoMensagem $mensagem): bool => $mensagem->direcao === DirecaoMensagemEnum::SAIDA
-                && $mensagem->status === StatusMensagemEnum::FALHOU)
+            ->filter(fn (IntegracaoMensagem $mensagem): bool => $mensagem->contaComoFalhaDeAviso())
             ->sortBy('id')
             ->values();
 
