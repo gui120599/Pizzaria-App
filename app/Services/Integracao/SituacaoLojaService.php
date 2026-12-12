@@ -7,30 +7,57 @@ use App\Models\HorarioFuncionamento;
 
 /**
  * Situação da loja vista por um canal de integração (GET /api/parceiros/v1/loja).
- * A loja só está aberta para o canal se ele estiver ativo e o horário de
- * funcionamento permitir. O conector da Fase 3 reaproveita este service para
- * os eventos `loja.*`, por isso o canal ativo é conferido aqui também.
+ * A loja só está aberta para o canal se ele estiver ativo, não estiver pausado
+ * à mão (`fechado_ate` no futuro, D39: ação "Pausar apps") e o horário de
+ * funcionamento permitir. O POST /pedidos (409 loja_fechada) e os eventos
+ * `loja.*` (VigiaDoCanal) usam este mesmo service.
  */
 class SituacaoLojaService
 {
     /**
+     * `fechada_ate` é o fim da pausa à mão (ISO-8601), ou null sem pausa.
+     *
      * @return array{
      *     aberta: bool,
      *     tempo_estimado_minutos: int,
      *     proxima_abertura: ?string,
+     *     fechada_ate: ?string,
      *     horarios: list<array{dia_semana: int, abre: string, fecha: string}>
      * }
      */
     public function para(CanalIntegracao $canal): array
     {
-        $aberta = $canal->ativo && HorarioFuncionamento::estaAberto();
+        $pausado = $canal->estaPausado();
+        $aberta = $canal->ativo && ! $pausado && HorarioFuncionamento::estaAberto();
 
         return [
             'aberta' => $aberta,
             'tempo_estimado_minutos' => (int) $canal->tempo_preparo_minutos,
-            'proxima_abertura' => $aberta ? null : HorarioFuncionamento::proximoHorario(),
+            'proxima_abertura' => $aberta ? null : $this->proximaAbertura($canal, $pausado),
+            'fechada_ate' => $pausado ? $canal->fechado_ate->toIso8601String() : null,
             'horarios' => $this->horarios(),
         ];
+    }
+
+    /**
+     * Sem pausa, o próximo horário a partir de agora. Com pausa, o mais simples
+     * que não promete abertura antes da hora: se o horário de funcionamento
+     * cobre o fim da pausa, a loja abre nele ("hoje às 20:30"); senão, no
+     * próximo horário depois dele.
+     */
+    private function proximaAbertura(CanalIntegracao $canal, bool $pausado): ?string
+    {
+        if (! $pausado) {
+            return HorarioFuncionamento::proximoHorario();
+        }
+
+        $fimDaPausa = $canal->fechado_ate;
+
+        if (HorarioFuncionamento::estaAberto($fimDaPausa)) {
+            return HorarioFuncionamento::rotuloDoDia($fimDaPausa).' às '.$fimDaPausa->format('H:i');
+        }
+
+        return HorarioFuncionamento::proximoHorario($fimDaPausa);
     }
 
     /**

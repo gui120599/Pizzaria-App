@@ -10,7 +10,7 @@ use Illuminate\Http\Request;
 
 /**
  * GET /api/parceiros/v1/loja — situação da loja para o app parceiro
- * (aberta, tempo estimado, próxima abertura e horários).
+ * (aberta, tempo estimado, próxima abertura, fim da pausa à mão e horários).
  */
 class LojaController extends Controller
 {

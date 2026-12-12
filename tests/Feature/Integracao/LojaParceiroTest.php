@@ -89,6 +89,7 @@ class LojaParceiroTest extends TestCase
                 'aberta' => true,
                 'tempo_estimado_minutos' => 40,
                 'proxima_abertura' => null,
+                'fechada_ate' => null,
                 'horarios' => [
                     ['dia_semana' => 0, 'abre' => '18:30', 'fecha' => '22:00'],
                     ['dia_semana' => 5, 'abre' => '11:00', 'fecha' => '14:00'],

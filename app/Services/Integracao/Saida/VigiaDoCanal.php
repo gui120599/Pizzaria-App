@@ -77,7 +77,7 @@ class VigiaDoCanal
         $canal->forceFill(['catalogo_versao_avisada' => $versao]);
     }
 
-    /** `dados` é o mesmo corpo do GET /loja (LojaController). */
+    /** `dados` é o mesmo corpo do GET /loja (LojaController), com `fechada_ate` quando pausado (D39). */
     private function compararLoja(CanalIntegracao $canal): void
     {
         $situacao = $this->situacaoLoja->para($canal);

@@ -7,8 +7,11 @@ use App\Enums\PedidoOrigemEnum;
 use App\Enums\StatusPedidoEnum;
 use App\Enums\TipoAtendimentoEnum;
 use App\Enums\UrgenciaPedidoEnum;
+use App\Filament\Resources\CanaisIntegracao\Support\PausarAppsAction;
+use App\Filament\Resources\CanaisIntegracao\Support\RetomarAppsAction;
 use App\Filament\Support\PedidoStatusActions;
 use App\Filament\Support\ProducaoPedidoActions;
+use App\Models\CanalIntegracao;
 use App\Models\LinhaProducao;
 use App\Models\Pedido;
 use App\Models\User;
@@ -281,6 +284,66 @@ class PainelPedidos extends Page implements HasActions
                 ->url(fn (): string => route('pedidosEntregasPDF.imprimir', [
                     'datahora_abertura' => $this->dataEntregue,
                 ]), shouldOpenInNewTab: true),
+
+            PausarAppsAction::make()
+                ->visible(fn (): bool => $this->canaisDosApps->isNotEmpty())
+                ->after(function (): void {
+                    unset($this->canaisDosApps);
+                }),
+
+            RetomarAppsAction::make()
+                ->visible(fn (): bool => $this->canaisDosApps->contains(fn (CanalIntegracao $canal): bool => $canal->estaPausado()))
+                ->after(function (): void {
+                    unset($this->canaisDosApps);
+                }),
+        ];
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Apps de delivery pausados (D39)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Canais ativos de app de delivery, para a visibilidade de "Pausar apps" e
+     * "Retomar apps" e o aviso de pausa: uma query por render, compartilhada.
+     * O poll sem mudança (skipRender) não a refaz; quem esconde o aviso quando
+     * a pausa vence é o Alpine (ver a view).
+     *
+     * @return EloquentCollection<int, CanalIntegracao>
+     */
+    #[Computed]
+    public function canaisDosApps(): EloquentCollection
+    {
+        return CanalIntegracao::query()
+            ->ativos()
+            ->orderBy('nome')
+            ->get(['id', 'nome', 'fechado_ate']);
+    }
+
+    /**
+     * Texto do aviso de pausa e o fim da última pausa (em ms, para o Alpine
+     * esconder o aviso sozinho), ou null sem canal pausado. "Apps pausados até
+     * 21:30" quando todos os apps ativos param juntos; senão, um por um.
+     *
+     * @return array{texto: string, ate_ms: int}|null
+     */
+    public function avisoAppsPausados(): ?array
+    {
+        $pausados = $this->canaisDosApps->filter(fn (CanalIntegracao $canal): bool => $canal->estaPausado());
+
+        if ($pausados->isEmpty()) {
+            return null;
+        }
+
+        $horarios = $pausados->map(fn (CanalIntegracao $canal): string => PausarAppsAction::horario($canal->fechado_ate));
+
+        $texto = $pausados->count() === $this->canaisDosApps->count() && $horarios->unique()->count() === 1
+            ? 'Apps pausados até '.$horarios->first()
+            : 'Apps pausados: '.$pausados->map(fn (CanalIntegracao $canal, int $chave): string => "{$canal->nome} até {$horarios[$chave]}")->implode(', ');
+
+        return [
+            'texto' => $texto,
+            'ate_ms' => (int) $pausados->max(fn (CanalIntegracao $canal): int => $canal->fechado_ate->getTimestampMs()),
         ];
     }
 
