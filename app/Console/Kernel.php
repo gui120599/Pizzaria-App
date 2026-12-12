@@ -208,6 +208,14 @@ class Kernel extends ConsoleKernel
             ->onOneServer()
             ->runInBackground();
 
+        // Integração apps: retenção de integracao_mensagens (D44). Apaga com
+        // mais de 90 dias as saídas enviadas e as entradas recebidas ou
+        // rejeitadas; pendente e falhou ficam.
+        $schedule->command('integracao:limpar-mensagens')
+            ->dailyAt('04:30')
+            ->withoutOverlapping()
+            ->onOneServer();
+
         // Push do salão (PIZZARIA_PUSH_ATIVO): repete avisos pendentes, reenvia
         // falhas transitórias e limpa o histórico. Sem este cron o primeiro
         // aviso funciona, mas não há repetição nem reenvio.
