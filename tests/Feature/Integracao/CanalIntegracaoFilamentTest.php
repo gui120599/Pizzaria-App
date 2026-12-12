@@ -7,9 +7,11 @@ use App\Filament\Resources\CanaisIntegracao\Pages\CreateCanalIntegracao;
 use App\Filament\Resources\CanaisIntegracao\Pages\EditCanalIntegracao;
 use App\Filament\Resources\CanaisIntegracao\Pages\ListCanaisIntegracao;
 use App\Models\CanalIntegracao;
+use App\Models\OpcoesPagamento;
 use App\Models\User;
 use Database\Seeders\PermissionSeeder;
 use Filament\Actions\Testing\TestAction;
+use Filament\Forms\Components\Select;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
 use Tests\TestCase;
@@ -82,6 +84,61 @@ class CanalIntegracaoFilamentTest extends TestCase
         $this->assertSame(8, $canal->minutos_alerta_aceite);
         $this->assertSame('https://parceiro.example.com/webhook', $canal->webhook_url);
         $this->assertSame('segredo-original', $canal->webhook_segredo);
+    }
+
+    /** @param  array<string, mixed>  $atributos */
+    private function forma(string $nome, array $atributos = []): OpcoesPagamento
+    {
+        return OpcoesPagamento::create(array_merge([
+            'opcaopag_nome' => $nome,
+            'opcaopag_desc_nfe' => 'others',
+            'opcaopag_tipo_taxa' => 'N/A',
+            'opcaopag_envio_automatico_nfe' => false,
+            'opcaopag_fora_do_caixa' => false,
+        ], $atributos));
+    }
+
+    public function test_forma_do_canal_so_oferece_fora_do_caixa_sem_nfce_automatica_e_mantem_a_atual_visivel(): void
+    {
+        $doApp = $this->forma('Online – AppX', ['opcaopag_fora_do_caixa' => true]);
+        $foraComNfce = $this->forma('Fora com NFC-e', ['opcaopag_fora_do_caixa' => true, 'opcaopag_envio_automatico_nfe' => true]);
+        $pix = $this->forma('Pix', ['opcaopag_envio_automatico_nfe' => true]);
+        $dinheiro = $this->forma('Dinheiro');
+        $canal = CanalIntegracao::factory()->create(['forma_pagamento_id' => $dinheiro->id]);
+
+        Livewire::test(EditCanalIntegracao::class, ['record' => $canal->getRouteKey()])
+            ->assertFormFieldExists('forma_pagamento_id', function (Select $campo) use ($doApp, $dinheiro, $foraComNfce, $pix): bool {
+                $opcoes = array_keys($campo->getOptions());
+                sort($opcoes);
+                $esperadas = [$doApp->id, $dinheiro->id];
+                sort($esperadas);
+
+                return $opcoes === $esperadas && ! in_array($foraComNfce->id, $opcoes, true) && ! in_array($pix->id, $opcoes, true);
+            });
+    }
+
+    public function test_forma_do_canal_que_nao_e_fora_do_caixa_ou_tem_nfce_automatica_e_recusada_no_servidor(): void
+    {
+        $doApp = $this->forma('Online – AppX', ['opcaopag_fora_do_caixa' => true]);
+        $foraComNfce = $this->forma('Fora com NFC-e', ['opcaopag_fora_do_caixa' => true, 'opcaopag_envio_automatico_nfe' => true]);
+        $pix = $this->forma('Pix', ['opcaopag_envio_automatico_nfe' => true]);
+        $canal = CanalIntegracao::factory()->create();
+
+        foreach ([$foraComNfce, $pix] as $invalida) {
+            Livewire::test(EditCanalIntegracao::class, ['record' => $canal->getRouteKey()])
+                ->fillForm(['forma_pagamento_id' => $invalida->id])
+                ->call('save')
+                ->assertHasFormErrors(['forma_pagamento_id']);
+
+            $this->assertNull($canal->refresh()->forma_pagamento_id);
+        }
+
+        Livewire::test(EditCanalIntegracao::class, ['record' => $canal->getRouteKey()])
+            ->fillForm(['forma_pagamento_id' => $doApp->id])
+            ->call('save')
+            ->assertHasNoFormErrors();
+
+        $this->assertSame($doApp->id, $canal->refresh()->forma_pagamento_id);
     }
 
     public function test_slug_repetido_e_recusado(): void

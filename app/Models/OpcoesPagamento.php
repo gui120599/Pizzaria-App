@@ -132,6 +132,16 @@ class OpcoesPagamento extends Model
     }
 
     /**
+     * Serve de forma de um canal de app de delivery: fora do caixa e sem envio
+     * automático de NFC-e (a nota do pedido de app é do app; o ERP não emite).
+     * Mesma condição de scopeDoCanalDeApp.
+     */
+    public function serveParaCanalDeApp(): bool
+    {
+        return $this->ehForaDoCaixa() && ! $this->opcaopag_envio_automatico_nfe;
+    }
+
+    /**
      * A forma "Em haver" (tPag 05, crédito loja). Normalmente criada pelo
      * HaverClienteSeeder no deploy; cria aqui se ainda não existir.
      */
@@ -171,6 +181,17 @@ class OpcoesPagamento extends Model
     public function scopeRecebidasNaLoja(Builder $query): Builder
     {
         return $query->where($query->qualifyColumn('opcaopag_fora_do_caixa'), false);
+    }
+
+    /**
+     * Formas que servem a um canal de app de delivery (serveParaCanalDeApp):
+     * fora do caixa e sem envio automático de NFC-e.
+     */
+    public function scopeDoCanalDeApp(Builder $query): Builder
+    {
+        return $query
+            ->where($query->qualifyColumn('opcaopag_fora_do_caixa'), true)
+            ->where($query->qualifyColumn('opcaopag_envio_automatico_nfe'), false);
     }
 
     /**

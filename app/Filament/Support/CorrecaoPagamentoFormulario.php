@@ -15,6 +15,7 @@ use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\ToggleButtons;
 use Filament\Schemas\Components\Utilities\Get;
+use Illuminate\Database\Eloquent\Builder;
 use Leandrocfe\FilamentPtbrFormFields\Money;
 
 /**
@@ -47,9 +48,10 @@ class CorrecaoPagamentoFormulario
     /**
      * @param  array<int, array{id: int, forma: string, valor: float, troco: float}>  $pagamentos
      * @param  (callable(Get): bool)|null  $visivelQuando  condição extra de visibilidade do conjunto (ex.: aba escolhida)
+     * @param  bool  $vendaDeApp  venda com pedido de app de delivery (Venda::temPedidoDeAppParceiro): muda as formas oferecidas (opcoesSemTaxa)
      * @return array<int, mixed>
      */
-    public static function schema(array $pagamentos, ?callable $visivelQuando = null): array
+    public static function schema(array $pagamentos, ?callable $visivelQuando = null, bool $vendaDeApp = false): array
     {
         $visivel = fn (Get $get, callable $condicao): bool => ($visivelQuando === null || $visivelQuando($get)) && $condicao($get);
 
@@ -84,7 +86,7 @@ class CorrecaoPagamentoFormulario
 
             Select::make('opcao_id')
                 ->label('Forma correta')
-                ->options(self::opcoesSemTaxa())
+                ->options(self::opcoesSemTaxa($vendaDeApp))
                 ->required(fn (Get $get): bool => $visivel($get, fn (Get $get): bool => $get('tipo') === 'forma'))
                 ->live()
                 ->visible(fn (Get $get): bool => $visivel($get, fn (Get $get): bool => $get('tipo') === 'forma')),
@@ -103,7 +105,7 @@ class CorrecaoPagamentoFormulario
                 ->schema([
                     Select::make('opcao_id')
                         ->label('Forma')
-                        ->options(self::opcoesSemTaxa())
+                        ->options(self::opcoesSemTaxa($vendaDeApp))
                         ->required()
                         ->live(),
                     Money::make('valor')
@@ -163,10 +165,23 @@ class CorrecaoPagamentoFormulario
         };
     }
 
-    /** @return array<int, string> */
-    public static function opcoesSemTaxa(): array
+    /**
+     * Formas que a correção oferece: sem acréscimo/desconto (mudariam o total)
+     * e do lado certo do caixa. Venda de pedido de app só troca entre formas
+     * de canal de app (fora do caixa e sem NFC-e automática); as demais vendas
+     * não recebem forma fora do caixa. A mesma regra é conferida no servidor
+     * (CorrecaoPagamentoService).
+     *
+     * @return array<int, string>
+     */
+    public static function opcoesSemTaxa(bool $vendaDeApp = false): array
     {
         return OpcoesPagamento::query()
+            ->when(
+                $vendaDeApp,
+                fn (Builder $query): Builder => $query->doCanalDeApp(),
+                fn (Builder $query): Builder => $query->recebidasNaLoja(),
+            )
             ->where(fn ($query) => $query
                 ->whereNotIn('opcaopag_tipo_taxa', ['ACRESCENTAR', 'DESCONTAR'])
                 ->orWhereNull('opcaopag_tipo_taxa')

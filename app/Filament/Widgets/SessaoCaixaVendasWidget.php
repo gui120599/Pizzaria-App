@@ -104,7 +104,10 @@ class SessaoCaixaVendasWidget extends BaseWidget
             ->modalHeading(fn (array $record): string => "Corrigir pagamento — venda #{$record['venda_id']}")
             ->modalDescription('Só muda a forma em que o dinheiro entrou; o valor e o total da venda continuam iguais. O rascunho do fechamento é recalculado.')
             ->modalSubmitActionLabel('Salvar correção')
-            ->schema(fn (array $record): array => CorrecaoPagamentoFormulario::schema($record['pagamentos']))
+            ->schema(fn (array $record): array => CorrecaoPagamentoFormulario::schema(
+                $record['pagamentos'],
+                vendaDeApp: (bool) Venda::find($record['venda_id'])?->temPedidoDeAppParceiro(),
+            ))
             ->action(function (array $record, array $data, CorrecaoPagamentoService $service): void {
                 try {
                     CorrecaoPagamentoFormulario::aplicar($record['venda_id'], $data, $service);

@@ -27,6 +27,10 @@ class ReenvioNfeService
             return 'Só vendas finalizadas geram NFC-e.';
         }
 
+        if ($venda->temPedidoDeAppParceiro()) {
+            return Venda::MOTIVO_SEM_NFE_APP_PARCEIRO;
+        }
+
         if (! Empresa::first()?->nfeIoConfigurado()) {
             return 'A NFe.io não está configurada.';
         }

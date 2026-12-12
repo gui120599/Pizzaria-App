@@ -3,11 +3,15 @@
 namespace App\Filament\Resources\CanaisIntegracao\Schemas;
 
 use App\Enums\ConectorCanalEnum;
+use App\Models\CanalIntegracao;
+use App\Models\OpcoesPagamento;
+use Closure;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
+use Illuminate\Database\Eloquent\Builder;
 
 class CanalIntegracaoForm
 {
@@ -46,10 +50,17 @@ class CanalIntegracaoForm
 
                     Select::make('forma_pagamento_id')
                         ->label('Forma de pagamento dos pedidos')
-                        ->relationship('formaPagamento', 'opcaopag_nome')
+                        ->relationship(
+                            'formaPagamento',
+                            'opcaopag_nome',
+                            modifyQueryUsing: fn (Builder $query, ?CanalIntegracao $record): Builder => $query->where(fn (Builder $formas): Builder => $formas
+                                ->doCanalDeApp()
+                                ->when($record?->forma_pagamento_id, fn (Builder $atual, int|string $id): Builder => $atual->orWhere($formas->qualifyColumn('id'), $id))),
+                        )
                         ->searchable()
                         ->preload()
-                        ->helperText('Usada nos pedidos que chegarem por este canal.'),
+                        ->rule(fn (): Closure => self::regraFormaDoCanal())
+                        ->helperText('Usada nos pedidos que chegarem por este canal. Só aparecem formas "fora do caixa" e sem envio automático de NFC-e (a nota é do app). Use "Criar forma do canal" se não houver nenhuma.'),
 
                     TextInput::make('tempo_preparo_minutos')
                         ->label('Tempo estimado')
@@ -116,5 +127,26 @@ class CanalIntegracaoForm
                         ->helperText('Em branco mantém o segredo atual.'),
                 ]),
         ]);
+    }
+
+    /**
+     * Validação no servidor da forma do canal: só forma fora do caixa e sem
+     * envio automático de NFC-e (OpcoesPagamento::serveParaCanalDeApp). A
+     * forma já vinculada que não cumpre continua visível no select, mas o
+     * canal só salva depois de trocá-la.
+     */
+    public static function regraFormaDoCanal(): Closure
+    {
+        return function (string $attribute, mixed $value, Closure $fail): void {
+            if (blank($value)) {
+                return;
+            }
+
+            $forma = OpcoesPagamento::find($value);
+
+            if ($forma === null || ! $forma->serveParaCanalDeApp()) {
+                $fail('A forma de pagamento do canal precisa ser "fora do caixa" e sem envio automático de NFC-e: a nota do pedido de app é do app.');
+            }
+        };
     }
 }

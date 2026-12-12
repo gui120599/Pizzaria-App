@@ -36,6 +36,7 @@ class EmissaoNfeAutomaticaService
     {
         return match (true) {
             ! Empresa::first()?->nfeIoConfigurado() => 'NFe.io não configurada na empresa',
+            $venda->temPedidoDeAppParceiro() => 'a venda é de pedido de app de delivery (a nota é do app)',
             ! $venda->exigeEnvioNfe() => 'nenhum pagamento da venda usa forma com envio automático de NFC-e',
             ! $venda->temItemFiscal() => 'a venda não tem item fiscal (somente cortesia)',
             default => null,
