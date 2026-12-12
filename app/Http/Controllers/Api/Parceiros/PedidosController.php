@@ -23,7 +23,9 @@ use Symfony\Component\HttpFoundation\Response;
  * (situação) e POST /pedidos/{id_externo}/cancelamento (D26).
  *
  * O pedido é sempre procurado dentro do canal autenticado: id de outro canal
- * dá 404. Quando a requisição é de um pedido, o id vai para o registro da
+ * dá 404. Pedido excluído no ERP (soft delete) dá 409 pedido_indisponivel nas
+ * três rotas. O POST passa ao criador só os campos validados pelo Form
+ * Request (que também é o que vai para payload_original). Quando a requisição é de um pedido, o id vai para o registro da
  * mensagem (RegistraMensagemIntegracao::ATRIBUTO_PEDIDO).
  */
 class PedidosController extends Controller
@@ -44,10 +46,14 @@ class PedidosController extends Controller
                     .($loja['proxima_abertura'] !== null ? " Próxima abertura: {$loja['proxima_abertura']}." : ''));
             }
 
-            $resultado = $criador->criar($canal, $dados->all());
+            $resultado = $criador->criar($canal, $dados->validated());
         }
 
         $this->vincularMensagemAoPedido($resultado->pedido->id);
+
+        if ($resultado->pedido->trashed()) {
+            return $this->pedidoIndisponivel();
+        }
 
         return $this->json([
             'pedido_id' => $resultado->pedido->id,
@@ -121,7 +127,10 @@ class PedidosController extends Controller
         return $rotulo ?? $observacao;
     }
 
-    /** @throws HttpResponseException 404 quando o id_externo não é deste canal */
+    /**
+     * @throws HttpResponseException 404 quando o id_externo não é deste canal;
+     *                               409 pedido_indisponivel quando o pedido foi excluído no ERP
+     */
     private function pedidoDoCanal(Request $request, string $idExterno): PedidoExterno
     {
         $pedidoExterno = PedidoExterno::query()
@@ -134,7 +143,21 @@ class PedidosController extends Controller
             throw new HttpResponseException($this->erro(Response::HTTP_NOT_FOUND, 'nao_encontrado', "Pedido {$idExterno} não encontrado neste canal."));
         }
 
+        if ($pedidoExterno->pedido->trashed()) {
+            throw new HttpResponseException($this->pedidoIndisponivel());
+        }
+
         return $pedidoExterno;
+    }
+
+    /**
+     * Pedido excluído (soft delete) no ERP: o id_externo continua ocupado no
+     * canal, então o POST não cria outro, e nem a consulta nem o cancelamento
+     * têm o que mostrar. As três rotas respondem o mesmo 409.
+     */
+    private function pedidoIndisponivel(): JsonResponse
+    {
+        return $this->erro(Response::HTTP_CONFLICT, 'pedido_indisponivel', 'Este pedido foi excluído no ERP.');
     }
 
     /**

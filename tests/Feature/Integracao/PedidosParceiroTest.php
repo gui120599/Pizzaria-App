@@ -211,19 +211,21 @@ class PedidosParceiroTest extends TestCase
         ]);
     }
 
-    public function test_cancelamento_de_pedido_ainda_nao_aceito_recusa_com_cliente_desistiu(): void
+    public function test_cancelamento_de_pedido_ainda_nao_aceito_aparece_ao_app_como_cancelado(): void
     {
         $pedido = $this->pedidoCriado();
 
         $this->cancelar(corpo: ['motivo' => 'cliente desistiu'])
             ->assertOk()
-            ->assertJsonPath('status', 'recusado')
+            ->assertJsonPath('status', 'cancelado')
             ->assertJsonPath('motivo', 'Cliente desistiu (Solicitado pelo app: cliente desistiu)');
 
         $pedido->refresh();
         $this->assertSame('CANCELADO', $pedido->pedido_status);
         $this->assertSame(MotivoCancelamentoEnum::CLIENTE_DESISTIU, $pedido->pedido_motivo_cancelamento);
         $this->assertSame('cliente desistiu', PedidoExterno::sole()->motivo_externo);
+        $this->assertSame('cancelado', PedidoExterno::sole()->status_externo);
+        $this->consultar()->assertOk()->assertJsonPath('status', 'cancelado');
 
         $mensagem = $this->ultimaMensagem();
         $this->assertSame('pedidos.cancelar', $mensagem->tipo);
@@ -267,6 +269,50 @@ class PedidosParceiroTest extends TestCase
         $this->cancelar()->assertConflict();
         $this->assertCount(1, PedidoExterno::sole()->alertas, 'O alerta não se repete.');
         $this->consultar()->assertJsonPath('status', 'em_preparo')->assertJsonPath('alertas.0.tipo', 'cancelamento_solicitado');
+    }
+
+    public function test_cancelamento_com_o_pedido_pronto_avisa_a_loja_com_o_status_real(): void
+    {
+        $pedido = $this->pedidoCriado();
+        app(PedidoStatusService::class)->confirmar($pedido);
+        app(PedidoStatusService::class)->aceitar($pedido);
+        app(PedidoStatusService::class)->avancar($pedido->refresh());
+
+        $this->cancelar()->assertConflict()->assertJsonPath('erro', 'cancelamento_nao_permitido');
+
+        $this->assertSame('PRONTO', $pedido->fresh()->pedido_status);
+        $this->assertSame('O app pediu o cancelamento com o pedido já pronto.', PedidoExterno::sole()->alertas[0]['mensagem']);
+    }
+
+    public function test_payload_original_guarda_so_os_campos_validados(): void
+    {
+        $dados = $this->umaPizza();
+        $dados['campo_extra'] = 'não documentado';
+        $dados['cliente']['cpf'] = '52998224725';
+        $dados['itens'][0]['sku_do_app'] = 'X-1';
+
+        $this->enviar($dados)->assertCreated();
+
+        $payload = PedidoExterno::sole()->payload_original;
+        $this->assertArrayNotHasKey('campo_extra', $payload);
+        $this->assertArrayNotHasKey('cpf', $payload['cliente']);
+        $this->assertArrayNotHasKey('sku_do_app', $payload['itens'][0]);
+        $this->assertSame('Maria', $payload['cliente']['nome']);
+        $this->assertSame($this->calabresa->id, $payload['itens'][0]['produto_id']);
+    }
+
+    public function test_pedido_excluido_no_erp_responde_409_nas_tres_rotas(): void
+    {
+        $pedido = $this->pedidoCriado();
+        $pedido->delete();
+
+        $esperado = ['erro' => 'pedido_indisponivel', 'mensagem' => 'Este pedido foi excluído no ERP.'];
+        $this->enviar($this->umaPizza())->assertConflict()->assertExactJson($esperado);
+        $this->consultar()->assertConflict()->assertExactJson($esperado);
+        $this->cancelar()->assertConflict()->assertExactJson($esperado);
+
+        $this->assertSame(1, Pedido::withTrashed()->count());
+        $this->assertSame(1, PedidoExterno::count());
     }
 
     public function test_cancelamento_de_pedido_ja_cancelado_responde_200_sem_mudar_nada(): void

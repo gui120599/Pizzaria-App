@@ -23,7 +23,10 @@ use Illuminate\Support\Str;
  *   `cancelamento_solicitado`) para a equipe decidir no painel.
  *
  * Nos dois cancelamentos a observação é "Solicitado pelo app: <motivo>" e o
- * motivo enviado fica em `motivo_externo`.
+ * motivo enviado fica em `motivo_externo`. Todo pedido de cancelamento do app
+ * (atendido ou não) marca `cancelamento_solicitado_em` antes da transição:
+ * é o que faz o StatusExternoPedido publicar "cancelado" (e não "recusado")
+ * quando o app cancela um pedido ainda aguardando aceite.
  */
 class CancelamentoPedidoExterno
 {
@@ -53,10 +56,13 @@ class CancelamentoPedidoExterno
                 $pedidoExterno->motivo_externo = $motivo;
             }
 
+            $pedidoExterno->cancelamento_solicitado_em ??= now();
+            $pedidoExterno->save();
+
             $cancelado = $this->cancelar($pedido, $status, $motivo);
 
             if (! $cancelado) {
-                $this->registrarSolicitacao($pedidoExterno, $motivo);
+                $this->registrarSolicitacao($pedidoExterno, $motivo, $status);
             }
 
             $pedidoExterno->save();
@@ -87,10 +93,9 @@ class CancelamentoPedidoExterno
         return true;
     }
 
-    /** Marca o pedido de cancelamento uma vez só (a hora e o alerta do primeiro pedido). */
-    private function registrarSolicitacao(PedidoExterno $pedidoExterno, ?string $motivo): void
+    /** Alerta para a equipe decidir, uma vez só (o do primeiro pedido de cancelamento). */
+    private function registrarSolicitacao(PedidoExterno $pedidoExterno, ?string $motivo, ?StatusPedidoEnum $status): void
     {
-        $pedidoExterno->cancelamento_solicitado_em ??= now();
         $alertas = $pedidoExterno->alertas ?? [];
 
         if (collect($alertas)->contains('tipo', self::ALERTA_CANCELAMENTO_SOLICITADO)) {
@@ -99,8 +104,22 @@ class CancelamentoPedidoExterno
 
         $alertas[] = [
             'tipo' => self::ALERTA_CANCELAMENTO_SOLICITADO,
-            'mensagem' => 'O app pediu o cancelamento depois do início do preparo'.($motivo !== null ? " (motivo: {$motivo})" : '').'.',
+            'mensagem' => 'O app pediu o cancelamento '.self::momento($status).($motivo !== null ? " (motivo: {$motivo})" : '').'.',
         ];
         $pedidoExterno->alertas = $alertas;
+    }
+
+    /**
+     * Em que ponto o pedido estava quando o app pediu o cancelamento:
+     * "depois do início do preparo" só em PREPARANDO; nos demais, o rótulo do
+     * status ("com o pedido já pronto", "já entregue"...).
+     */
+    private static function momento(?StatusPedidoEnum $status): string
+    {
+        return match ($status) {
+            StatusPedidoEnum::PREPARANDO => 'depois do início do preparo',
+            null => 'com o pedido em situação desconhecida',
+            default => 'com o pedido já '.mb_strtolower($status->label()),
+        };
     }
 }

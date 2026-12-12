@@ -59,10 +59,15 @@ class PedidoExterno extends Model
         ];
     }
 
-    /** @return BelongsTo<Pedido, $this> */
+    /**
+     * Com os excluídos: o pedido do ERP pode ser excluído (soft delete) e o
+     * registro do app continua sendo dele (idempotência e 409 na API).
+     *
+     * @return BelongsTo<Pedido, $this>
+     */
     public function pedido(): BelongsTo
     {
-        return $this->belongsTo(Pedido::class, 'pedido_id');
+        return $this->belongsTo(Pedido::class, 'pedido_id')->withTrashed();
     }
 
     /** @return BelongsTo<CanalIntegracao, $this> */
@@ -84,7 +89,7 @@ class PedidoExterno extends Model
      */
     public function sincronizarStatus(?Pedido $pedido = null): bool
     {
-        $status = StatusExternoPedido::de($pedido ?? $this->pedido);
+        $status = StatusExternoPedido::de($pedido ?? $this->pedido, $this);
 
         if ($status === $this->status_externo) {
             return false;

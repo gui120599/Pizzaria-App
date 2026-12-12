@@ -4,15 +4,18 @@ namespace App\Services\Integracao\Pedidos;
 
 use App\Enums\StatusPedidoEnum;
 use App\Models\Pedido;
+use App\Models\PedidoExterno;
 
 /**
  * Mapa do status do pedido no ERP para o status do contrato com os apps de
  * delivery (D27). Sem status novo no ERP: o pedido de app segue o fluxo de
  * retirada (sem opção de entrega), então ENTREGUE é "retirado".
  *
- * CANCELADO vira "recusado" quando o pedido nunca passou de INICIADO (a loja
- * não aceitou), pelo histórico de status, e "cancelado" quando já tinha sido
- * aceito.
+ * CANCELADO vira "recusado" só quando a equipe recusou: o pedido nunca passou
+ * de INICIADO (pelo histórico de status) e o cancelamento não foi pedido pelo
+ * app. Vira "cancelado" quando já tinha sido aceito ou quando o próprio app
+ * pediu o cancelamento (`pedidos_externos.cancelamento_solicitado_em`,
+ * gravado pelo CancelamentoPedidoExterno), mesmo em aguardando_aceite.
  */
 class StatusExternoPedido
 {
@@ -36,7 +39,10 @@ class StatusExternoPedido
      * EM TRANSPORTE não acontece em pedido de app (sem opção de entrega, D16);
      * se acontecer, o pedido já saiu da loja, então vale como "retirado".
      */
-    public static function de(Pedido $pedido): string
+    /**
+     * @param  PedidoExterno|null  $pedidoExterno  os dados do app do pedido; null lê pela relação
+     */
+    public static function de(Pedido $pedido, ?PedidoExterno $pedidoExterno = null): string
     {
         return match (StatusPedidoEnum::from((string) $pedido->pedido_status)) {
             StatusPedidoEnum::INICIADO => self::AGUARDANDO_ACEITE,
@@ -45,8 +51,13 @@ class StatusExternoPedido
             StatusPedidoEnum::PRONTO => self::PRONTO,
             StatusPedidoEnum::EM_TRANSPORTE, StatusPedidoEnum::ENTREGUE => self::RETIRADO,
             StatusPedidoEnum::FINALIZADO => self::CONCLUIDO,
-            StatusPedidoEnum::CANCELADO => self::foiAceito($pedido) ? self::CANCELADO : self::RECUSADO,
+            StatusPedidoEnum::CANCELADO => self::foiAceito($pedido) || self::appPediuCancelamento($pedido, $pedidoExterno) ? self::CANCELADO : self::RECUSADO,
         };
+    }
+
+    private static function appPediuCancelamento(Pedido $pedido, ?PedidoExterno $pedidoExterno): bool
+    {
+        return ($pedidoExterno ?? $pedido->pedidoExterno)?->cancelamento_solicitado_em !== null;
     }
 
     /** Se o histórico registra alguma passagem para além de INICIADO (fora o próprio cancelamento). */
