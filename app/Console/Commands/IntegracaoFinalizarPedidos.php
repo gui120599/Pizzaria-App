@@ -11,8 +11,10 @@ use Illuminate\Console\Command;
 /**
  * Tenta de novo a venda dos pedidos de app de delivery retirados (ENTREGUE)
  * que ficaram sem venda: canal sem forma de pagamento na hora do "Retirado"
- * ou erro ao criar a venda (D23). Manual, sem agendamento: roda quando o
- * painel mostrar a pendência, depois de corrigir a causa.
+ * ou erro ao criar a venda (D23). Agendado a cada 5 minutos no Kernel e
+ * também manual, depois de corrigir a causa. Não notifica: o aviso aos
+ * gestores sai uma vez no "Retirado" (PedidoExternoStatusObserver); aqui as
+ * falhas só aparecem na saída, e o comando termina com FAILURE.
  */
 class IntegracaoFinalizarPedidos extends Command
 {

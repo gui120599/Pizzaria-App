@@ -17,11 +17,15 @@ use App\Models\Produto;
 use App\Models\SessaoCaixa;
 use App\Models\User;
 use App\Models\Venda;
+use App\Notifications\Integracao\VendaPedidoAppFalhouNotification;
+use App\Observers\PedidoExternoStatusObserver;
 use App\Services\Integracao\Pedidos\CriadorDePedidoExterno;
 use App\Services\Integracao\Pedidos\StatusExternoPedido;
 use App\Services\PedidoStatusService;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Notification;
 use Tests\Support\CenarioPedidoExterno;
 use Tests\TestCase;
 
@@ -164,6 +168,51 @@ class VendaPedidoExternoTest extends TestCase
         $this->assertSame('FINALIZADO', $pedido->pedido_status);
         $this->assertSame(1, Venda::count());
         $this->assertSame(StatusExternoPedido::CONCLUIDO, $this->statusExterno($pedido));
+    }
+
+    public function test_venda_que_falha_no_retirado_avisa_os_gestores_uma_vez_so(): void
+    {
+        Notification::fake();
+        $gerente = User::factory()->gerente()->create(['name_first' => 'Gerente']);
+        $atendente = User::factory()->create(['name_first' => 'Atendente']);
+        $this->canal->update(['forma_pagamento_id' => null]);
+
+        $pedido = $this->retirar($this->pedidoDoApp());
+
+        $this->assertSame('ENTREGUE', $pedido->pedido_status);
+        Notification::assertSentToTimes($gerente, VendaPedidoAppFalhouNotification::class, 1);
+        Notification::assertSentTo($gerente, function (VendaPedidoAppFalhouNotification $aviso) use ($pedido, $gerente): bool {
+            $corpo = $aviso->toDatabase($gerente)['body'];
+
+            return $aviso->pedido->is($pedido)
+                && str_starts_with($corpo, "Pedido #{$pedido->id} do app AppX retirado sem venda: O canal AppX não tem forma de pagamento configurada")
+                && str_ends_with($corpo, 'Configure e rode integracao:finalizar-pedidos ou aguarde a nova tentativa.');
+        });
+        Notification::assertNotSentTo($atendente, VendaPedidoAppFalhouNotification::class);
+
+        $this->artisan('integracao:finalizar-pedidos')->assertFailed();
+        $this->assertFalse(PedidoExternoStatusObserver::avisarVendaNaoCriada($pedido->refresh(), 'Nova tentativa.'));
+        Notification::assertSentToTimes($gerente, VendaPedidoAppFalhouNotification::class, 1);
+    }
+
+    public function test_venda_criada_no_retirado_nao_avisa_ninguem(): void
+    {
+        Notification::fake();
+        User::factory()->gerente()->create(['name_first' => 'Gerente']);
+
+        $this->assertSame('FINALIZADO', $this->retirar($this->pedidoDoApp())->pedido_status);
+
+        Notification::assertNotSentTo(User::all(), VendaPedidoAppFalhouNotification::class);
+    }
+
+    public function test_nova_tentativa_da_venda_e_agendada_a_cada_cinco_minutos(): void
+    {
+        $eventos = collect(app(Schedule::class)->events())->filter(fn ($evento): bool => str_contains((string) $evento->command, 'integracao:finalizar-pedidos'));
+
+        $this->assertCount(1, $eventos);
+        $this->assertSame('*/5 * * * *', $eventos->first()->expression);
+        $this->assertTrue($eventos->first()->withoutOverlapping);
+        $this->assertTrue($eventos->first()->onOneServer);
     }
 
     public function test_estoque_baixa_uma_vez_so_no_preparo(): void

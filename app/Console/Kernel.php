@@ -180,6 +180,14 @@ class Kernel extends ConsoleKernel
             ->withoutOverlapping()
             ->onOneServer();
 
+        // Integração apps: tenta de novo a venda dos pedidos de app retirados
+        // sem venda (canal sem forma, erro). Não notifica: o aviso aos gestores
+        // sai uma vez no "Retirado" (PedidoExternoStatusObserver).
+        $schedule->command('integracao:finalizar-pedidos')
+            ->everyFiveMinutes()
+            ->withoutOverlapping()
+            ->onOneServer();
+
         // Push do salão (PIZZARIA_PUSH_ATIVO): repete avisos pendentes, reenvia
         // falhas transitórias e limpa o histórico. Sem este cron o primeiro
         // aviso funciona, mas não há repetição nem reenvio.
