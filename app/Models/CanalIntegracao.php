@@ -16,7 +16,8 @@ use Illuminate\Support\Str;
  * App de delivery parceiro que consome a API /api/parceiros/v1. O token fica
  * só como hash (`token_hash`, gravado pelo TokenCanalService, fora do
  * $fillable); o segredo do webhook é criptografado pelo cast. Colunas que só
- * o sistema grava (token, último acesso) ficam fora do $fillable.
+ * o sistema grava (token, último acesso, o último estado avisado ao app em
+ * `catalogo_versao_avisada`/`loja_aberta_avisada`) ficam fora do $fillable.
  */
 class CanalIntegracao extends Model
 {
@@ -38,6 +39,7 @@ class CanalIntegracao extends Model
         'minutos_alerta_aceite',
         'percentual_acrescimo_opcoes',
         'configuracoes',
+        'fechado_ate',
     ];
 
     protected $hidden = ['token_hash', 'webhook_segredo'];
@@ -55,6 +57,8 @@ class CanalIntegracao extends Model
             'minutos_alerta_aceite' => 'integer',
             'percentual_acrescimo_opcoes' => 'decimal:2',
             'configuracoes' => 'array',
+            'loja_aberta_avisada' => 'boolean',
+            'fechado_ate' => 'datetime',
         ];
     }
 
@@ -100,6 +104,12 @@ class CanalIntegracao extends Model
     public function formaPagamento(): BelongsTo
     {
         return $this->belongsTo(OpcoesPagamento::class, 'forma_pagamento_id');
+    }
+
+    /** Se a loja está pausada à mão nos apps (D39): `fechado_ate` ainda no futuro. */
+    public function estaPausado(): bool
+    {
+        return $this->fechado_ate !== null && $this->fechado_ate->isFuture();
     }
 
     public function scopeAtivos(Builder $query): Builder

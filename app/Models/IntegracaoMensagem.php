@@ -4,6 +4,8 @@ namespace App\Models;
 
 use App\Enums\DirecaoMensagemEnum;
 use App\Enums\StatusMensagemEnum;
+use Database\Factories\IntegracaoMensagemFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -14,6 +16,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  */
 class IntegracaoMensagem extends Model
 {
+    /** @use HasFactory<IntegracaoMensagemFactory> */
+    use HasFactory;
+
     protected $table = 'integracao_mensagens';
 
     protected $fillable = [

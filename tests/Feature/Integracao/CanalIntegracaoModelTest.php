@@ -58,4 +58,13 @@ class CanalIntegracaoModelTest extends TestCase
             'produto_id' => $vinculo->produto_id,
         ]);
     }
+
+    public function test_esta_pausado_so_com_fechado_ate_no_futuro(): void
+    {
+        $this->travelTo('2026-12-12 20:00:00');
+
+        $this->assertFalse(CanalIntegracao::factory()->make(['fechado_ate' => null])->estaPausado());
+        $this->assertFalse(CanalIntegracao::factory()->make(['fechado_ate' => '2026-12-12 19:59:59'])->estaPausado());
+        $this->assertTrue(CanalIntegracao::factory()->make(['fechado_ate' => '2026-12-12 20:30:00'])->estaPausado());
+    }
 }

@@ -10,7 +10,7 @@ use App\Models\CanalIntegracao;
 use App\Models\PedidoExterno;
 use App\Services\Integracao\Pedidos\CancelamentoPedidoExterno;
 use App\Services\Integracao\Pedidos\CriadorDePedidoExterno;
-use App\Services\Integracao\Pedidos\StatusExternoPedido;
+use App\Services\Integracao\Pedidos\SituacaoPedidoExterno;
 use App\Services\Integracao\SituacaoLojaService;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
@@ -73,7 +73,7 @@ class PedidosController extends Controller
         $pedidoExterno = $this->pedidoDoCanal($request, $idExterno);
         $pedidoExterno->sincronizarStatus();
 
-        return $this->json($this->situacao($pedidoExterno));
+        return $this->json(SituacaoPedidoExterno::de($pedidoExterno));
     }
 
     public function cancelar(Request $request, string $idExterno, CancelamentoPedidoExterno $cancelamento): JsonResponse
@@ -90,41 +90,7 @@ class PedidosController extends Controller
             );
         }
 
-        return $this->json($this->situacao($pedidoExterno->refresh()->load('pedido')));
-    }
-
-    /**
-     * @return array{pedido_id: int, id_externo: string, status: string, status_atualizado_em: ?string, tempo_estimado_minutos: ?int, motivo: ?string, alertas: list<array<string, mixed>>}
-     */
-    private function situacao(PedidoExterno $pedidoExterno): array
-    {
-        return [
-            'pedido_id' => (int) $pedidoExterno->pedido_id,
-            'id_externo' => $pedidoExterno->id_externo,
-            'status' => $pedidoExterno->status_externo,
-            'status_atualizado_em' => $pedidoExterno->status_atualizado_em?->toIso8601String(),
-            'tempo_estimado_minutos' => $pedidoExterno->tempo_estimado_minutos,
-            'motivo' => $this->motivo($pedidoExterno),
-            'alertas' => $pedidoExterno->alertas ?? [],
-        ];
-    }
-
-    /** Motivo do ERP (rótulo e observação) quando o pedido foi recusado ou cancelado. */
-    private function motivo(PedidoExterno $pedidoExterno): ?string
-    {
-        if (! in_array($pedidoExterno->status_externo, [StatusExternoPedido::RECUSADO, StatusExternoPedido::CANCELADO], true)) {
-            return null;
-        }
-
-        $pedido = $pedidoExterno->pedido;
-        $rotulo = $pedido->pedido_motivo_cancelamento?->label();
-        $observacao = filled($pedido->pedido_motivo_cancelamento_observacao) ? (string) $pedido->pedido_motivo_cancelamento_observacao : null;
-
-        if ($rotulo !== null && $observacao !== null) {
-            return "{$rotulo} ({$observacao})";
-        }
-
-        return $rotulo ?? $observacao;
+        return $this->json(SituacaoPedidoExterno::de($pedidoExterno->refresh()->load('pedido')));
     }
 
     /**
