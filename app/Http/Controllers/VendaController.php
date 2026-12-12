@@ -69,6 +69,7 @@ class VendaController extends Controller
 
         // Obtém todos os pedidos que não estão cancelados ou finalizados ou que não possuem venda vinculada
         $pedidos = Pedido::whereNotIn('pedido_status', ['INICIADO', 'CANCELADO', 'FINALIZADO'])
+            ->excetoAppParceiro()
             ->with([
                 'item_pedido_pedido_id.produto.categoria',
                 'item_pedido_pedido_id.adicionaisItemPedido.adicional',
@@ -285,6 +286,7 @@ class VendaController extends Controller
             ->get();
 
         $pedidos = Pedido::whereNotIn('pedido_status', ['INICIADO', 'CANCELADO', 'FINALIZADO'])
+            ->excetoAppParceiro()
             ->with([
                 'item_pedido_pedido_id.produto.categoria',
                 'item_pedido_pedido_id.adicionaisItemPedido.adicional',
