@@ -42,8 +42,10 @@ class SituacaoLojaService
     /**
      * Sem pausa, o próximo horário a partir de agora. Com pausa, o mais simples
      * que não promete abertura antes da hora: se o horário de funcionamento
-     * cobre o fim da pausa, a loja abre nele ("hoje às 20:30"); senão, no
-     * próximo horário depois dele.
+     * continua aberto logo depois do fim da pausa, a loja abre nele ("hoje às
+     * 20:30"); senão, no próximo horário depois dele. "Logo depois" (um
+     * segundo) porque a pausa até o fim do expediente termina no minuto exato
+     * do fechamento, que o horário ainda conta como aberto.
      */
     private function proximaAbertura(CanalIntegracao $canal, bool $pausado): ?string
     {
@@ -53,7 +55,7 @@ class SituacaoLojaService
 
         $fimDaPausa = $canal->fechado_ate;
 
-        if (HorarioFuncionamento::estaAberto($fimDaPausa)) {
+        if (HorarioFuncionamento::estaAberto($fimDaPausa->copy()->addSecond())) {
             return HorarioFuncionamento::rotuloDoDia($fimDaPausa).' às '.$fimDaPausa->format('H:i');
         }
 

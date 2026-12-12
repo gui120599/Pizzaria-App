@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\CanaisIntegracao\Support;
 
 use App\Models\CanalIntegracao;
+use App\Models\HorarioFuncionamento;
 use App\Models\Pedido;
 use App\Services\Integracao\PausaDosApps;
 use Carbon\CarbonInterface;
@@ -33,10 +34,14 @@ class PausarAppsAction
         '30' => '30 minutos',
         '60' => '1 hora',
         '120' => '2 horas',
-        self::FIM_DO_DIA => 'Até o fim do dia',
+        self::FIM_DO_EXPEDIENTE => 'Até o fim do expediente',
     ];
 
-    public const FIM_DO_DIA = 'fim_do_dia';
+    /**
+     * Até o fechamento do horário de funcionamento aberto agora (que pode
+     * cair depois da meia-noite); sem horário aberto, até o fim de hoje.
+     */
+    public const FIM_DO_EXPEDIENTE = 'fim_do_expediente';
 
     private const TODOS = 'todos';
 
@@ -83,9 +88,11 @@ class PausarAppsAction
     /** Fim da pausa para a opção escolhida. */
     public static function fimDaPausa(string $duracao): CarbonInterface
     {
-        return $duracao === self::FIM_DO_DIA
-            ? Carbon::today()->endOfDay()
-            : Carbon::now()->addMinutes((int) $duracao);
+        if ($duracao === self::FIM_DO_EXPEDIENTE) {
+            return HorarioFuncionamento::fechamentoCorrente() ?? Carbon::today()->endOfDay();
+        }
+
+        return Carbon::now()->addMinutes((int) $duracao);
     }
 
     /** "21:30", "o fim do dia" (23:59:59 de hoje) ou "13/12 01:30" (outro dia). */

@@ -6,6 +6,7 @@ use App\Enums\DirecaoMensagemEnum;
 use App\Enums\EventoIntegracaoEnum;
 use App\Filament\Pages\PainelPedidos;
 use App\Filament\Resources\CanaisIntegracao\Pages\EditCanalIntegracao;
+use App\Filament\Resources\CanaisIntegracao\Support\PausarAppsAction;
 use App\Models\CanalIntegracao;
 use App\Models\HorarioFuncionamento;
 use App\Models\IntegracaoMensagem;
@@ -203,12 +204,50 @@ class PausaDosAppsTest extends TestCase
         HorarioFuncionamento::create(['horario_dia_semana' => 6, 'horario_abertura' => '18:00:00', 'horario_fechamento' => '23:30:00', 'horario_ativo' => true]);
         $this->travelTo('2026-12-11 23:00:00');
 
-        $this->pausarNoPainel(duracao: 'fim_do_dia');
+        $this->pausarNoPainel(duracao: PausarAppsAction::FIM_DO_EXPEDIENTE);
 
         $situacao = app(SituacaoLojaService::class)->para($this->canal->fresh());
         $this->assertFalse($situacao['aberta']);
         $this->assertSame('amanhã às 18:00', $situacao['proxima_abertura']);
-        $this->assertSame(Carbon::parse('2026-12-11 23:59:59')->toIso8601String(), $situacao['fechada_ate']);
+        $this->assertSame(Carbon::parse('2026-12-11 23:30:00')->toIso8601String(), $situacao['fechada_ate']);
+    }
+
+    public function test_fim_do_expediente_e_o_fechamento_do_horario_aberto_agora(): void
+    {
+        $this->assertSame('Até o fim do expediente', PausarAppsAction::DURACOES[PausarAppsAction::FIM_DO_EXPEDIENTE]);
+
+        Livewire::test(PainelPedidos::class)
+            ->callAction('pausarApps', ['canal' => 'todos', 'duracao' => PausarAppsAction::FIM_DO_EXPEDIENTE])
+            ->assertNotified('Apps pausados até 23:30');
+
+        $this->assertTrue($this->canal->fresh()->fechado_ate->equalTo(Carbon::parse('2026-12-11 23:30:00')));
+    }
+
+    public function test_fim_do_expediente_que_fecha_depois_da_meia_noite_cai_no_dia_seguinte(): void
+    {
+        HorarioFuncionamento::create(['horario_dia_semana' => 6, 'horario_abertura' => '18:00:00', 'horario_fechamento' => '01:00:00', 'horario_ativo' => true]);
+        $this->travelTo('2026-12-12 23:00:00');
+
+        Livewire::test(PainelPedidos::class)
+            ->callAction('pausarApps', ['canal' => 'todos', 'duracao' => PausarAppsAction::FIM_DO_EXPEDIENTE])
+            ->assertNotified('Apps pausados até 13/12 01:00');
+
+        $this->assertTrue($this->canal->fresh()->fechado_ate->equalTo(Carbon::parse('2026-12-13 01:00:00')));
+        $this->assertTrue(PausarAppsAction::fimDaPausa(PausarAppsAction::FIM_DO_EXPEDIENTE)->equalTo(Carbon::parse('2026-12-13 01:00:00')));
+
+        $this->travelTo('2026-12-13 00:30:00');
+        $this->assertTrue(PausarAppsAction::fimDaPausa(PausarAppsAction::FIM_DO_EXPEDIENTE)->equalTo(Carbon::parse('2026-12-13 01:00:00')));
+    }
+
+    public function test_fim_do_expediente_sem_horario_aberto_agora_vai_ate_o_fim_do_dia(): void
+    {
+        $this->travelTo('2026-12-11 17:00:00');
+
+        Livewire::test(PainelPedidos::class)
+            ->callAction('pausarApps', ['canal' => 'todos', 'duracao' => PausarAppsAction::FIM_DO_EXPEDIENTE])
+            ->assertNotified('Apps pausados até o fim do dia');
+
+        $this->assertTrue($this->canal->fresh()->fechado_ate->equalTo(Carbon::parse('2026-12-11 23:59:59')));
     }
 
     public function test_sem_permissao_de_aceitar_pedido_nao_pausa_nem_retoma_no_painel(): void
@@ -253,10 +292,10 @@ class PausaDosAppsTest extends TestCase
         $this->actingAs(User::factory()->admin()->create(['name_first' => 'Admin']));
 
         Livewire::test(EditCanalIntegracao::class, ['record' => $this->canal->id])
-            ->callAction('pausarApps', ['duracao' => 'fim_do_dia'])
-            ->assertNotified('AppX pausado até o fim do dia');
+            ->callAction('pausarApps', ['duracao' => PausarAppsAction::FIM_DO_EXPEDIENTE])
+            ->assertNotified('AppX pausado até 23:30');
 
-        $this->assertTrue($this->canal->fresh()->fechado_ate->equalTo(Carbon::parse('2026-12-11 23:59:59')));
+        $this->assertTrue($this->canal->fresh()->fechado_ate->equalTo(Carbon::parse('2026-12-11 23:30:00')));
         $this->assertNull($outro->fresh()->fechado_ate);
         $this->assertSame([EventoIntegracaoEnum::LOJA_FECHADA->value], $this->eventosGravados());
 

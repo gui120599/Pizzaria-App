@@ -36,6 +36,48 @@ class HorarioFuncionamento extends Model
     }
 
     /**
+     * Fim do horário ativo que cobre o momento (agora, por padrão), ou null se
+     * nenhum cobre. Horário que fecha depois da meia-noite (fechamento menor
+     * que a abertura, ex.: 18:00 às 01:00) termina no dia seguinte e também
+     * cobre a madrugada pelo horário do dia anterior. Com mais de um horário
+     * cobrindo, vale o que fecha mais tarde. Usado no "Pausar apps até o fim
+     * do expediente".
+     */
+    public static function fechamentoCorrente(?CarbonInterface $momento = null): ?Carbon
+    {
+        $agora = $momento !== null ? Carbon::instance($momento) : Carbon::now();
+        $hora = $agora->format('H:i:s');
+        $hoje = $agora->dayOfWeek;
+        $ontem = $agora->copy()->subDay()->dayOfWeek;
+        $fechamento = null;
+
+        $horarios = static::query()
+            ->where('horario_ativo', true)
+            ->whereIn('horario_dia_semana', [$hoje, $ontem])
+            ->get();
+
+        foreach ($horarios as $horario) {
+            $abre = (string) $horario->horario_abertura;
+            $fecha = (string) $horario->horario_fechamento;
+            $viraODia = $fecha < $abre;
+            $dia = (int) $horario->horario_dia_semana;
+
+            $fim = match (true) {
+                $dia === $hoje && ! $viraODia && $abre <= $hora && $hora <= $fecha => $agora->copy()->setTimeFromTimeString($fecha),
+                $dia === $hoje && $viraODia && $abre <= $hora => $agora->copy()->addDay()->setTimeFromTimeString($fecha),
+                $dia === $ontem && $viraODia && $hora <= $fecha => $agora->copy()->setTimeFromTimeString($fecha),
+                default => null,
+            };
+
+            if ($fim !== null && ($fechamento === null || $fim->greaterThan($fechamento))) {
+                $fechamento = $fim;
+            }
+        }
+
+        return $fechamento;
+    }
+
+    /**
      * Próxima abertura depois de `$aPartirDe` (agora, por padrão), em texto:
      * "hoje às 18:00", "amanhã às 18:00", "na Sexta-feira às 18:00". O dia é
      * sempre dito em relação a hoje, mesmo quando a busca parte de outro
