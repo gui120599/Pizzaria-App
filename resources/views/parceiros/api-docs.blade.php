@@ -11,6 +11,6 @@
 </head>
 <body>
     <redoc spec-url="{{ route('parceiros.openapi') }}"></redoc>
-    <script src="https://cdn.redoc.ly/redoc/latest/bundles/redoc.standalone.js"></script>
+    <script src="https://cdn.redoc.ly/redoc/v2.5.1/bundles/redoc.standalone.js"></script>
 </body>
 </html>
