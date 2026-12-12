@@ -5,10 +5,12 @@ namespace App\Filament\Resources\CanaisIntegracao\Schemas;
 use App\Enums\ConectorCanalEnum;
 use App\Models\CanalIntegracao;
 use App\Models\OpcoesPagamento;
+use App\Services\Integracao\ChecklistHomologacao;
 use Closure;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
+use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
@@ -16,6 +18,16 @@ use Illuminate\Database\Eloquent\Builder;
 
 class CanalIntegracaoForm
 {
+    /** Aviso padrão do modo teste. */
+    public const AJUDA_MODO_TESTE = 'Para homologação com o parceiro. Pedidos recebidos em modo teste não entram na operação (painel, cozinha, estoque, caixa).';
+
+    /**
+     * Aviso ao desligar o modo teste de um canal com pedidos de teste (D49):
+     * eles continuam de teste, e o recomendado é um canal separado para a
+     * produção. Não impede salvar.
+     */
+    public const AVISO_DESLIGAR_MODO_TESTE = 'Atenção: os pedidos de teste deste canal continuam como teste (não viram pedidos reais). O recomendado é criar outro canal para a produção e manter este para homologação.';
+
     public static function configure(Schema $schema): Schema
     {
         return $schema->components([
@@ -103,8 +115,18 @@ class CanalIntegracaoForm
                     Toggle::make('modo_teste')
                         ->label('Modo teste')
                         ->default(true)
-                        ->helperText('Para homologação com o parceiro.'),
+                        ->live()
+                        ->helperText(fn (Get $get, ?CanalIntegracao $record): string => self::ajudaModoTeste((bool) $get('modo_teste'), $record)),
                 ]),
+
+            Section::make('Homologação')
+                ->description('Passos do roteiro de homologação, marcados sozinhos pelas mensagens trocadas com o app.')
+                ->icon('heroicon-o-clipboard-document-check')
+                ->columns(2)
+                ->columnSpanFull()
+                ->collapsible()
+                ->visible(fn (?CanalIntegracao $record): bool => (bool) $record?->modo_teste)
+                ->schema(fn (?CanalIntegracao $record): array => self::passosHomologacao($record)),
 
             Section::make('Webhook')
                 ->description('Endereço para avisar o app sobre pedidos, catálogo e loja. Use "Enviar evento de teste" para conferir.')
@@ -132,6 +154,52 @@ class CanalIntegracaoForm
                         ->helperText('Obrigatório com a URL preenchida. Em branco mantém o segredo atual.'),
                 ]),
         ]);
+    }
+
+    public static function ajudaModoTeste(bool $modoTeste, ?CanalIntegracao $record): string
+    {
+        if (! $modoTeste && $record !== null && $record->pedidosExternos()->teste()->exists()) {
+            return self::AVISO_DESLIGAR_MODO_TESTE;
+        }
+
+        return self::AJUDA_MODO_TESTE;
+    }
+
+    /**
+     * Checklist de homologação (D51) em entradas só de leitura: o progresso
+     * e um item por passo, com a data em que foi feito ou "pendente". Uma
+     * consulta (ChecklistHomologacao::para).
+     *
+     * @return list<TextEntry>
+     */
+    public static function passosHomologacao(?CanalIntegracao $record): array
+    {
+        if ($record === null || ! $record->modo_teste) {
+            return [];
+        }
+
+        $passos = ChecklistHomologacao::para($record);
+        $feitos = ChecklistHomologacao::feitos($passos);
+        $total = ChecklistHomologacao::total();
+
+        $entradas = [
+            TextEntry::make('homologacao_progresso')
+                ->label('Progresso')
+                ->state("{$feitos} de {$total} passos concluídos")
+                ->badge()
+                ->color($feitos === $total ? 'success' : 'warning')
+                ->columnSpanFull(),
+        ];
+
+        foreach ($passos as $indice => $passo) {
+            $entradas[] = TextEntry::make('homologacao_'.$passo['chave'])
+                ->label(($indice + 1).'. '.$passo['passo'])
+                ->state($passo['feito_em'] !== null ? '✓ '.$passo['feito_em']->format('d/m/Y H:i') : 'pendente')
+                ->badge()
+                ->color($passo['feito_em'] !== null ? 'success' : 'gray');
+        }
+
+        return $entradas;
     }
 
     /**

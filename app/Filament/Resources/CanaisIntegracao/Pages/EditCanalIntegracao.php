@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\CanaisIntegracao\Pages;
 
 use App\Filament\Resources\CanaisIntegracao\CanalIntegracaoResource;
+use App\Filament\Resources\CanaisIntegracao\Schemas\CanalIntegracaoForm;
 use App\Filament\Resources\CanaisIntegracao\Support\CriarFormaDoCanalAction;
 use App\Filament\Resources\CanaisIntegracao\Support\EnviarEventoTesteAction;
 use App\Filament\Resources\CanaisIntegracao\Support\GerarTokenCanalAction;
@@ -13,6 +14,7 @@ use App\Services\Integracao\Catalogo\CatalogoPublicado;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\ForceDeleteAction;
 use Filament\Actions\RestoreAction;
+use Filament\Notifications\Notification;
 use Filament\Resources\Pages\EditRecord;
 
 /**
@@ -36,9 +38,22 @@ class EditCanalIntegracao extends EditRecord
         ];
     }
 
-    /** O percentual de acréscimo e o conector entram no catálogo publicado: descarta o cache. */
+    /**
+     * O percentual de acréscimo e o conector entram no catálogo publicado:
+     * descarta o cache. Ao desligar o modo teste de um canal com pedidos de
+     * teste, avisa que eles continuam de teste (D49), sem impedir.
+     */
     protected function afterSave(): void
     {
         app(CatalogoPublicado::class)->esquecer($this->record);
+
+        if ($this->record->wasChanged('modo_teste') && ! $this->record->modo_teste && $this->record->pedidosExternos()->teste()->exists()) {
+            Notification::make()
+                ->warning()
+                ->title('Modo teste desligado')
+                ->body(CanalIntegracaoForm::AVISO_DESLIGAR_MODO_TESTE)
+                ->persistent()
+                ->send();
+        }
     }
 }

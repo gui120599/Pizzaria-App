@@ -5,6 +5,7 @@ namespace App\Filament\Resources\CanaisIntegracao;
 use App\Filament\Resources\CanaisIntegracao\Pages\CreateCanalIntegracao;
 use App\Filament\Resources\CanaisIntegracao\Pages\EditCanalIntegracao;
 use App\Filament\Resources\CanaisIntegracao\Pages\ListCanaisIntegracao;
+use App\Filament\Resources\CanaisIntegracao\RelationManagers\PedidosTesteRelationManager;
 use App\Filament\Resources\CanaisIntegracao\RelationManagers\ProdutosRelationManager;
 use App\Filament\Resources\CanaisIntegracao\Schemas\CanalIntegracaoForm;
 use App\Filament\Resources\CanaisIntegracao\Tables\CanaisIntegracaoTable;
@@ -21,7 +22,8 @@ use UnitEnum;
 /**
  * Apps de delivery parceiros que consomem a API /api/parceiros/v1: cadastro
  * do canal, token de acesso (mostrado uma vez) e, na edição, os produtos
- * publicados com o preço do canal.
+ * publicados com o preço do canal, os pedidos de teste com o simulador e o
+ * checklist de homologação (Fase 4).
  */
 class CanalIntegracaoResource extends Resource
 {
@@ -60,6 +62,7 @@ class CanalIntegracaoResource extends Resource
     {
         return [
             ProdutosRelationManager::class,
+            PedidosTesteRelationManager::class,
         ];
     }
 

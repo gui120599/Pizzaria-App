@@ -128,8 +128,13 @@ class IntegracaoMensagemInfolist
         return EventoIntegracaoEnum::tryFrom($tipo)?->label() ?? $tipo;
     }
 
-    /** @param  array<array-key, mixed>|null  $conteudo */
-    private static function json(?array $conteudo): ?HtmlString
+    /**
+     * JSON formatado (indentado) para exibir; também usado no "Ver" dos
+     * pedidos de teste do canal.
+     *
+     * @param  array<array-key, mixed>|null  $conteudo
+     */
+    public static function json(?array $conteudo): ?HtmlString
     {
         if ($conteudo === null) {
             return null;
