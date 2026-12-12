@@ -27,10 +27,19 @@ use Illuminate\Support\Str;
  * (atendido ou não) marca `cancelamento_solicitado_em` antes da transição:
  * é o que faz o StatusExternoPedido publicar "cancelado" (e não "recusado")
  * quando o app cancela um pedido ainda aguardando aceite.
+ *
+ * O cancelamento feito aqui não gera o evento `pedido.cancelado` (D35): a
+ * resposta 200 do POST já é a confirmação. Por isso a transição roda marcada
+ * (estaCancelando), e o PedidoExternoStatusObserver não publica. Quando o app
+ * pede e o ERP não cancela (409), a decisão posterior da equipe gera o evento
+ * normalmente.
  */
 class CancelamentoPedidoExterno
 {
     public const ALERTA_CANCELAMENTO_SOLICITADO = 'cancelamento_solicitado';
+
+    /** @var array<int, true> ids dos pedidos sendo cancelados agora a pedido do app */
+    private static array $cancelando = [];
 
     public function __construct(private PedidoStatusService $status) {}
 
@@ -59,7 +68,13 @@ class CancelamentoPedidoExterno
             $pedidoExterno->cancelamento_solicitado_em ??= now();
             $pedidoExterno->save();
 
-            $cancelado = $this->cancelar($pedido, $status, $motivo);
+            self::$cancelando[$pedido->id] = true;
+
+            try {
+                $cancelado = $this->cancelar($pedido, $status, $motivo);
+            } finally {
+                unset(self::$cancelando[$pedido->id]);
+            }
 
             if (! $cancelado) {
                 $this->registrarSolicitacao($pedidoExterno, $motivo, $status);
@@ -70,6 +85,15 @@ class CancelamentoPedidoExterno
 
             return $cancelado;
         });
+    }
+
+    /**
+     * Se o pedido está sendo cancelado agora por este serviço, a pedido do
+     * app (D35: o PedidoExternoStatusObserver não publica `pedido.cancelado`).
+     */
+    public static function estaCancelando(int $pedidoId): bool
+    {
+        return isset(self::$cancelando[$pedidoId]);
     }
 
     private function cancelar(Pedido $pedido, ?StatusPedidoEnum $status, ?string $motivo): bool
