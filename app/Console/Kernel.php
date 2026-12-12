@@ -172,6 +172,14 @@ class Kernel extends ConsoleKernel
             ->withoutOverlapping()
             ->onOneServer();
 
+        // Integração apps: avisa os gestores sobre pedido de app aguardando
+        // aceite além do limite do canal (uma vez por pedido). Sem este cron,
+        // fica só o beep repetido do Painel de Pedidos.
+        $schedule->command('integracao:alertar-aceite')
+            ->everyMinute()
+            ->withoutOverlapping()
+            ->onOneServer();
+
         // Push do salão (PIZZARIA_PUSH_ATIVO): repete avisos pendentes, reenvia
         // falhas transitórias e limpa o histórico. Sem este cron o primeiro
         // aviso funciona, mas não há repetição nem reenvio.
