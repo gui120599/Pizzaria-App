@@ -37,7 +37,7 @@ class PedidoController extends Controller
     {
         $pedidos = Pedido::all();
         $clientes = Cliente::all();
-        $opcoes_pagamento = OpcoesPagamento::all();
+        $opcoes_pagamento = OpcoesPagamento::recebidasNaLoja()->get();
         $opcoes_entregas = OpcoesEntregas::all();
         $tiposVenda = [ProdutoTipoEnum::PRODUZIDO->value, ProdutoTipoEnum::REVENDA->value];
 
@@ -102,7 +102,7 @@ class PedidoController extends Controller
         // return response()->json($pedidos);
 
         $clientes = Cliente::all();
-        $opcoes_pagamento = OpcoesPagamento::all();
+        $opcoes_pagamento = OpcoesPagamento::recebidasNaLoja()->get();
         $opcoes_entregas = OpcoesEntregas::all();
 
         return view('app.pedido.list', [
@@ -143,7 +143,7 @@ class PedidoController extends Controller
         ]);
         $clientes = Cliente::orderBy('cliente_nome')->get();
         $opcoes_entregas = OpcoesEntregas::orderBy('opcaoentrega_nome')->get();
-        $opcoes_pagamento = OpcoesPagamento::orderBy('opcaopag_nome')->get();
+        $opcoes_pagamento = OpcoesPagamento::recebidasNaLoja()->orderBy('opcaopag_nome')->get();
 
         return view('app.pedido.create', compact('pedido', 'clientes', 'opcoes_entregas', 'opcoes_pagamento'));
     }
@@ -239,7 +239,7 @@ class PedidoController extends Controller
 
         $clientes = Cliente::orderBy('cliente_nome')->get();
         $opcoes_entregas = OpcoesEntregas::orderBy('opcaoentrega_nome')->get();
-        $opcoes_pagamento = OpcoesPagamento::orderBy('opcaopag_nome')->get();
+        $opcoes_pagamento = OpcoesPagamento::recebidasNaLoja()->orderBy('opcaopag_nome')->get();
 
         return view('app.pedido.edit', compact('pedido', 'clientes', 'opcoes_entregas', 'opcoes_pagamento'));
     }

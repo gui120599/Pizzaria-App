@@ -62,7 +62,7 @@ class VendaController extends Controller
         $clientes = Cliente::all();
 
         // Obtém os Tipos de Pagamento
-        $opcoesPagamentos = OpcoesPagamento::all();
+        $opcoesPagamentos = OpcoesPagamento::recebidasNaLoja()->get();
 
         // Obtém os Cartões
         $cartoes = CartoesPagamento::all();
@@ -298,7 +298,7 @@ class VendaController extends Controller
 
         $categorias = Categoria::with('produtos')->get();
         $clientes = Cliente::all();
-        $opcoesPagamentos = OpcoesPagamento::all();
+        $opcoesPagamentos = OpcoesPagamento::recebidasNaLoja()->get();
         $cartoes = CartoesPagamento::all();
 
         return view('app.venda.edit', compact(

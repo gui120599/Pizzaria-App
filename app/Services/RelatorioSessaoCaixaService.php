@@ -60,7 +60,7 @@ class RelatorioSessaoCaixaService
     /**
      * Uma linha por venda FINALIZADA do recorte, já com os filtros extras.
      *
-     * @return Collection<int, array{key: string, venda_id: int, sessao_id: ?int, finalizada_em: ?Carbon, cliente_id: ?int, cliente: string, origens: array<int, string>, origens_valores: array<int, string>, total: float, pago: float, troco: float, fiado: float, status_nfe: ?string, pagamentos: array<int, array{id: int, opcao_id: ?int, forma: string, desc_nfe: ?string, valor: float, troco: float, forma_troco: ?string, maquininha_id: ?int, maquininha: ?string, autorizacao_obrigatoria: bool, autorizacao: ?string}>, formas_pedido: array<int, string>, formas_pedido_nomes: array<int, string>, formas_pedido_ids: array<int, int>, formas_pedido_estruturadas: bool, observacoes_pedido: array<int, string>, avisos: array<int, array{tipo: string, texto: string}>, correcoes: array<int, string>}>
+     * @return Collection<int, array{key: string, venda_id: int, sessao_id: ?int, finalizada_em: ?Carbon, cliente_id: ?int, cliente: string, origens: array<int, string>, origens_valores: array<int, string>, total: float, pago: float, troco: float, fiado: float, status_nfe: ?string, pagamentos: array<int, array{id: int, opcao_id: ?int, forma: string, desc_nfe: ?string, fora_do_caixa: bool, valor: float, troco: float, forma_troco: ?string, maquininha_id: ?int, maquininha: ?string, autorizacao_obrigatoria: bool, autorizacao: ?string}>, formas_pedido: array<int, string>, formas_pedido_nomes: array<int, string>, formas_pedido_ids: array<int, int>, formas_pedido_estruturadas: bool, observacoes_pedido: array<int, string>, avisos: array<int, array{tipo: string, texto: string}>, correcoes: array<int, string>}>
      */
     public function vendas(): Collection
     {
@@ -94,6 +94,7 @@ class RelatorioSessaoCaixaService
                         'opcao_id' => $pagamento->pg_venda_opcaopagamento_id,
                         'forma' => (string) ($pagamento->opcaoPagamento?->opcaopag_nome ?? 'Forma #'.$pagamento->pg_venda_opcaopagamento_id),
                         'desc_nfe' => $pagamento->opcaoPagamento?->opcaopag_desc_nfe,
+                        'fora_do_caixa' => (bool) $pagamento->opcaoPagamento?->ehForaDoCaixa(),
                         'valor' => (float) $pagamento->pg_venda_valor_pagamento,
                         'troco' => (float) $pagamento->pg_venda_valor_troco,
                         'forma_troco' => (float) $pagamento->pg_venda_valor_troco > 0
@@ -193,7 +194,11 @@ class RelatorioSessaoCaixaService
         $avisos = [];
         $pagamentos = collect($linha['pagamentos']);
 
-        if ($pagamentos->isNotEmpty() && $linha['formas_pedido_nomes'] !== []) {
+        // Venda do app de delivery (só forma fora do caixa): o pedido descreve o
+        // pagamento no app ("Pago online – <canal>"), não a forma lançada.
+        $pagoNoApp = $pagamentos->isNotEmpty() && $pagamentos->every(fn (array $pagamento): bool => $pagamento['fora_do_caixa']);
+
+        if ($pagamentos->isNotEmpty() && ! $pagoNoApp && $linha['formas_pedido_nomes'] !== []) {
             $bateId = $pagamentos->contains(fn (array $pagamento): bool => in_array($pagamento['opcao_id'], $linha['formas_pedido_ids'], true));
             $bateNome = $pagamentos->contains(fn (array $pagamento): bool => in_array(mb_strtolower(trim($pagamento['forma'])), $linha['formas_pedido_nomes'], true));
 
@@ -286,7 +291,10 @@ class RelatorioSessaoCaixaService
     }
 
     /**
-     * @return array{vendas: int, total: float, recebido: float, fiado_gerado: float, fiado_recebido: float, troco_fora_dinheiro: float, com_aviso: int, cortesias: int, cortesias_valor: float, cortesias_custo: float}
+     * recebido_apps: o que entrou nas formas fora do caixa (app de delivery),
+     * informativo; não passa pela gaveta nem pelas maquininhas.
+     *
+     * @return array{vendas: int, total: float, recebido: float, recebido_apps: float, fiado_gerado: float, fiado_recebido: float, troco_fora_dinheiro: float, com_aviso: int, cortesias: int, cortesias_valor: float, cortesias_custo: float}
      */
     public function resumo(): array
     {
@@ -297,6 +305,9 @@ class RelatorioSessaoCaixaService
             'vendas' => $vendas->count(),
             'total' => round($vendas->sum('total'), 2),
             'recebido' => round($vendas->sum('pago'), 2),
+            'recebido_apps' => round($vendas->sum(fn (array $linha): float => collect($linha['pagamentos'])
+                ->where('fora_do_caixa', true)
+                ->sum('valor')), 2),
             'fiado_gerado' => round($vendas->sum('fiado'), 2),
             'fiado_recebido' => round($this->fiadoRecebido()->sum('valor'), 2),
             'troco_fora_dinheiro' => round($vendas->sum(fn (array $linha): float => collect($linha['pagamentos'])

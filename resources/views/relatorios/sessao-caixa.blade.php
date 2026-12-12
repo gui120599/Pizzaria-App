@@ -65,6 +65,9 @@
                 <div class="card border border-gray-300 rounded-md p-3">
                     <p class="text-[10px] uppercase text-gray-500">Recebido nas vendas</p>
                     <p class="text-base font-bold">{{ $brl($resumo['recebido']) }}</p>
+                    @if ($resumo['recebido_apps'] > 0)
+                        <p class="text-[10px] text-gray-500">Recebido nos apps (fora do caixa): {{ $brl($resumo['recebido_apps']) }}</p>
+                    @endif
                 </div>
                 <div class="card border border-gray-300 rounded-md p-3">
                     <p class="text-[10px] uppercase text-gray-500">Fiado gerado</p>

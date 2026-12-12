@@ -34,7 +34,9 @@ class SessaoCaixaStatsOverview extends BaseWidget
                 ->color('primary'),
 
             Stat::make('Recebido nas vendas', $this->brl($resumo['recebido']))
-                ->description('Sem o fiado; troco já descontado')
+                ->description($resumo['recebido_apps'] > 0
+                    ? "Sem o fiado; troco já descontado · Recebido nos apps (fora do caixa): {$this->brl($resumo['recebido_apps'])}"
+                    : 'Sem o fiado; troco já descontado')
                 ->descriptionIcon('heroicon-m-banknotes')
                 ->color('success'),
 

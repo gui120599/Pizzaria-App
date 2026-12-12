@@ -187,7 +187,7 @@ class SessaoMesaController extends Controller
                 'pedido_sessao_mesa_id' => $sessaoMesa->id,
             ]);
 
-        $opcoes_pagamento = OpcoesPagamento::orderBy('opcaopag_nome')->get();
+        $opcoes_pagamento = OpcoesPagamento::recebidasNaLoja()->orderBy('opcaopag_nome')->get();
 
         $sessaoMesaClientes = $sessaoMesa->clientes()
             ->with('cliente')

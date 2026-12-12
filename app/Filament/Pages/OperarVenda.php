@@ -1500,7 +1500,7 @@ class OperarVenda extends Page
     #[Computed]
     public function opcoesPagamento()
     {
-        return OpcoesPagamento::all();
+        return OpcoesPagamento::recebidasNaLoja()->get();
     }
 
     #[Computed]

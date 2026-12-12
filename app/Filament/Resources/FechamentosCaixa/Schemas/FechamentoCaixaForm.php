@@ -9,6 +9,7 @@ use App\Models\FechamentoCaixa;
 use App\Models\NotaMoeda;
 use App\Models\SessaoCaixa;
 use App\Models\SessaoCaixaMaquininha;
+use App\Services\FechamentoCaixaService;
 use Closure;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Hidden;
@@ -134,6 +135,12 @@ class FechamentoCaixaForm
                     self::cardConferencia('Pix (maquininhas)', fn (FechamentoCaixa $r) => $r->totalPix, fn (FechamentoCaixa $r) => (float) $r->total_esperado_pix, fn (FechamentoCaixa $r) => $r->diferencaPix),
                     self::cardConferencia('PIX CNPJ', fn (FechamentoCaixa $r) => $r->totalPixCnpj, fn (FechamentoCaixa $r) => (float) $r->total_esperado_pix_cnpj, fn (FechamentoCaixa $r) => $r->diferencaPixCnpj),
                     self::cardConferencia('Total geral', fn (FechamentoCaixa $r) => $r->totalApurado, fn (FechamentoCaixa $r) => $r->totalEsperadoGeral, fn (FechamentoCaixa $r) => $r->diferencaGeral, destaque: true),
+                    TextEntry::make('conferencia_recebido_apps')
+                        ->label('Recebido nos apps (fora do caixa)')
+                        ->helperText('Pago pelo cliente no app de delivery: não passa pela gaveta nem pelas maquininhas, por isso fica fora do esperado.')
+                        ->state(fn (FechamentoCaixa $record): string => 'R$ '.number_format(self::recebidoNosApps($record), 2, ',', '.'))
+                        ->visible(fn (?FechamentoCaixa $record): bool => $record?->exists && self::recebidoNosApps($record) > 0)
+                        ->columnSpanFull(),
                 ])
                 ->columns(5)
                 ->visible(fn (?FechamentoCaixa $record): bool => $record?->exists ?? false),
@@ -146,6 +153,14 @@ class FechamentoCaixaForm
                         ->columnSpanFull(),
                 ]),
         ]);
+    }
+
+    /** Linha informativa da conferência: vendas da sessão pagas nas formas fora do caixa (calculado na hora, sem snapshot). */
+    private static function recebidoNosApps(FechamentoCaixa $fechamento): float
+    {
+        return $fechamento->sessaoCaixa
+            ? app(FechamentoCaixaService::class)->calcularForaDoCaixa($fechamento->sessaoCaixa)
+            : 0.0;
     }
 
     /** Card de conferência de uma forma de pagamento (ou total geral): apurado, esperado e diferença. */

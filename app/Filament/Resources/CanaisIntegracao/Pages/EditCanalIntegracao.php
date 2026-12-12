@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\CanaisIntegracao\Pages;
 
 use App\Filament\Resources\CanaisIntegracao\CanalIntegracaoResource;
+use App\Filament\Resources\CanaisIntegracao\Support\CriarFormaDoCanalAction;
 use App\Filament\Resources\CanaisIntegracao\Support\GerarTokenCanalAction;
 use App\Models\CanalIntegracao;
 use App\Services\Integracao\Catalogo\CatalogoPublicado;
@@ -22,6 +23,7 @@ class EditCanalIntegracao extends EditRecord
     {
         return [
             GerarTokenCanalAction::make(),
+            CriarFormaDoCanalAction::make(),
             DeleteAction::make(),
             RestoreAction::make(),
             ForceDeleteAction::make(),
