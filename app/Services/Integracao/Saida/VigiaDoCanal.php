@@ -20,7 +20,9 @@ use Illuminate\Support\Facades\DB;
  * para o deploy não disparar uma rajada de avisos. O canal fica travado
  * (lockForUpdate) durante a comparação: o cron e uma ação na tela ao mesmo
  * tempo não avisam a mesma mudança duas vezes, e a "avisada" é gravada na
- * mesma transação da publicação.
+ * mesma transação da publicação. A versão do catálogo também é calculada
+ * depois da trava (leva milissegundos): calculada antes, um processo podia
+ * publicar uma versão já velha por cima da que o outro acabou de avisar.
  */
 class VigiaDoCanal
 {
@@ -37,16 +39,14 @@ class VigiaDoCanal
             return;
         }
 
-        $versao = $this->catalogoPublicado->atualizar($canal)['versao'];
-
-        DB::transaction(function () use ($canal, $versao): void {
+        DB::transaction(function () use ($canal): void {
             $travado = CanalIntegracao::query()->lockForUpdate()->find($canal->getKey());
 
             if ($travado === null || ! self::vigia($travado)) {
                 return;
             }
 
-            $this->compararCatalogo($travado, $versao);
+            $this->compararCatalogo($travado, $this->catalogoPublicado->atualizar($travado)['versao']);
             $this->compararLoja($travado);
 
             if ($travado->isDirty()) {

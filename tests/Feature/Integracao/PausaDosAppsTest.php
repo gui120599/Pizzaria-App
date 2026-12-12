@@ -11,12 +11,14 @@ use App\Models\HorarioFuncionamento;
 use App\Models\IntegracaoMensagem;
 use App\Models\Pedido;
 use App\Models\User;
+use App\Services\Integracao\PausaDosApps;
 use App\Services\Integracao\Saida\VigiaDoCanal;
 use App\Services\Integracao\SituacaoLojaService;
 use App\Services\Integracao\TokenCanalService;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Testing\TestResponse;
 use Livewire\Livewire;
@@ -139,6 +141,26 @@ class PausaDosAppsTest extends TestCase
         $this->assertSame(EventoIntegracaoEnum::LOJA_FECHADA->value, $aviso->tipo);
         $this->assertFalse($aviso->payload['dados']['aberta']);
         $this->assertSame($fimDaPausa, $aviso->payload['dados']['fechada_ate']);
+    }
+
+    public function test_pausar_canal_que_o_cron_nunca_verificou_avisa_loja_fechada_e_retomar_avisa_loja_aberta(): void
+    {
+        $novo = CanalIntegracao::factory()->create([
+            'nome' => 'AppNovo',
+            'webhook_url' => 'https://novo.exemplo.com/webhook',
+            'webhook_segredo' => 'segredo',
+        ]);
+        $this->assertNull($novo->loja_aberta_avisada);
+
+        app(PausaDosApps::class)->pausar(new Collection([$novo]), now()->addMinutes(30));
+
+        $this->assertSame([EventoIntegracaoEnum::LOJA_FECHADA->value], $this->eventosGravados());
+        $this->assertFalse($novo->fresh()->loja_aberta_avisada);
+
+        app(PausaDosApps::class)->retomar(new Collection([$novo->fresh()]));
+
+        $this->assertSame([EventoIntegracaoEnum::LOJA_FECHADA->value, EventoIntegracaoEnum::LOJA_ABERTA->value], $this->eventosGravados());
+        $this->assertSame([$novo->id], IntegracaoMensagem::query()->distinct()->pluck('canal_id')->all());
     }
 
     public function test_pausar_um_app_so_fecha_aquele_canal(): void

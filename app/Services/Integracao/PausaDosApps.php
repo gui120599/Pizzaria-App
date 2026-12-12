@@ -15,6 +15,12 @@ use Throwable;
  * Enquanto pausado, o GET /loja responde fechada e o POST /pedidos devolve 409
  * loja_fechada (SituacaoLojaService).
  *
+ * O VigiaDoCanal roda antes e depois de gravar `fechado_ate`. Antes, fixa a
+ * linha de base com o estado real (num canal que o cron ainda não verificou,
+ * `loja_aberta_avisada` é nula e a primeira verificação só grava, D38); sem
+ * isso a pausa só gravaria "fechada" sem avisar, e o fim dela sairia como
+ * `loja.aberta` sem um `loja.fechada` antes. Depois, publica a mudança.
+ *
  * Um erro no aviso (catálogo que não monta, por exemplo) é reportado e não
  * desfaz a pausa: o comando agendado tenta avisar de novo no minuto seguinte.
  */
@@ -26,6 +32,7 @@ class PausaDosApps
     public function pausar(Collection $canais, CarbonInterface $ate): void
     {
         foreach ($canais as $canal) {
+            $this->avisar($canal);
             $canal->update(['fechado_ate' => $ate]);
             $this->avisar($canal);
         }
@@ -35,6 +42,7 @@ class PausaDosApps
     public function retomar(Collection $canais): void
     {
         foreach ($canais as $canal) {
+            $this->avisar($canal);
             $canal->update(['fechado_ate' => null]);
             $this->avisar($canal);
         }

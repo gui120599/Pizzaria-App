@@ -13,6 +13,7 @@ use App\Services\Integracao\Catalogo\CatalogoPublicado;
 use App\Services\Integracao\Saida\VigiaDoCanal;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Mockery\MockInterface;
 use RuntimeException;
@@ -120,6 +121,29 @@ class VigiaDoCanalTest extends TestCase
         $this->assertSame([EventoIntegracaoEnum::LOJA_FECHADA->value, EventoIntegracaoEnum::LOJA_ABERTA->value], $this->eventosGravados());
         $this->assertTrue(IntegracaoMensagem::query()->latest('id')->first()->payload['dados']['aberta']);
         $this->assertTrue($this->canal->fresh()->loja_aberta_avisada);
+    }
+
+    /**
+     * A versão é calculada com o canal já travado: calculada antes da trava,
+     * um cron e uma ação na tela ao mesmo tempo podiam publicar uma versão
+     * velha por cima da que o outro acabou de avisar.
+     */
+    public function test_versao_do_catalogo_e_calculada_dentro_da_transacao_com_o_canal_travado(): void
+    {
+        $nivelFora = DB::transactionLevel();
+        $nivelNoCalculo = null;
+        $this->mock(CatalogoPublicado::class, function (MockInterface $mock) use (&$nivelNoCalculo): void {
+            $mock->shouldReceive('atualizar')->once()->andReturnUsing(function () use (&$nivelNoCalculo): array {
+                $nivelNoCalculo = DB::transactionLevel();
+
+                return ['versao' => 'v1', 'gerado_em' => now()->toIso8601String(), 'catalogo' => []];
+            });
+        });
+
+        $this->verificar();
+
+        $this->assertSame($nivelFora + 1, $nivelNoCalculo);
+        $this->assertSame('v1', $this->canal->fresh()->catalogo_versao_avisada);
     }
 
     public function test_canal_sem_webhook_nao_grava_nada(): void
