@@ -51,7 +51,8 @@ class LojaParceiroTest extends TestCase
         $this->withToken($token)->getJson(self::URL_LOJA)
             ->assertOk()
             ->assertJsonPath('aberta', true)
-            ->assertJsonPath('proxima_abertura', null);
+            ->assertJsonPath('proxima_abertura', null)
+            ->assertJsonPath('proxima_abertura_em', null);
     }
 
     public function test_fora_do_horario_a_loja_esta_fechada_com_texto_da_proxima_abertura(): void
@@ -62,7 +63,8 @@ class LojaParceiroTest extends TestCase
         $this->withToken($token)->getJson(self::URL_LOJA)
             ->assertOk()
             ->assertJsonPath('aberta', false)
-            ->assertJsonPath('proxima_abertura', 'hoje às 18:00');
+            ->assertJsonPath('proxima_abertura', 'hoje às 18:00')
+            ->assertJsonPath('proxima_abertura_em', Carbon::parse(self::SEXTA.' 18:00:00')->toIso8601String());
     }
 
     public function test_tempo_estimado_vem_do_canal(): void
@@ -89,6 +91,7 @@ class LojaParceiroTest extends TestCase
                 'aberta' => true,
                 'tempo_estimado_minutos' => 40,
                 'proxima_abertura' => null,
+                'proxima_abertura_em' => null,
                 'fechada_ate' => null,
                 'horarios' => [
                     ['dia_semana' => 0, 'abre' => '18:30', 'fecha' => '22:00'],
@@ -106,5 +109,6 @@ class LojaParceiroTest extends TestCase
 
         $this->assertFalse($situacao['aberta']);
         $this->assertSame('na Sexta-feira às 18:00', $situacao['proxima_abertura']);
+        $this->assertSame(Carbon::parse('2026-12-18 18:00:00')->toIso8601String(), $situacao['proxima_abertura_em']);
     }
 }

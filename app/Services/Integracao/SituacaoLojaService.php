@@ -4,6 +4,7 @@ namespace App\Services\Integracao;
 
 use App\Models\CanalIntegracao;
 use App\Models\HorarioFuncionamento;
+use Carbon\CarbonInterface;
 
 /**
  * Situação da loja vista por um canal de integração (GET /api/parceiros/v1/loja).
@@ -21,11 +22,15 @@ class SituacaoLojaService
 {
     /**
      * `fechada_ate` é o fim da pausa à mão (ISO-8601), ou null sem pausa.
+     * `proxima_abertura` (texto para o cliente) e `proxima_abertura_em`
+     * (ISO-8601, para programar) vêm do mesmo momento: null quando aberta ou
+     * sem previsão.
      *
      * @return array{
      *     aberta: bool,
      *     tempo_estimado_minutos: int,
      *     proxima_abertura: ?string,
+     *     proxima_abertura_em: ?string,
      *     fechada_ate: ?string,
      *     horarios: list<array{dia_semana: int, abre: string, fecha: string}>
      * }
@@ -34,11 +39,13 @@ class SituacaoLojaService
     {
         $pausado = $canal->estaPausado();
         $aberta = $canal->ativo && ! $pausado && ($canal->modo_teste || HorarioFuncionamento::estaAberto());
+        $proximaAbertura = $aberta ? null : $this->proximaAbertura($canal, $pausado);
 
         return [
             'aberta' => $aberta,
             'tempo_estimado_minutos' => (int) $canal->tempo_preparo_minutos,
-            'proxima_abertura' => $aberta ? null : $this->proximaAbertura($canal, $pausado),
+            'proxima_abertura' => $proximaAbertura !== null ? HorarioFuncionamento::rotuloDaAbertura($proximaAbertura) : null,
+            'proxima_abertura_em' => $proximaAbertura?->toIso8601String(),
             'fechada_ate' => $pausado ? $canal->fechado_ate->toIso8601String() : null,
             'horarios' => $this->horarios(),
         ];
@@ -55,23 +62,23 @@ class SituacaoLojaService
      * Canal em modo teste (D48) abre no fim da pausa; fechado sem pausa, só
      * por estar inativo, não tem previsão.
      */
-    private function proximaAbertura(CanalIntegracao $canal, bool $pausado): ?string
+    private function proximaAbertura(CanalIntegracao $canal, bool $pausado): ?CarbonInterface
     {
         if ($canal->modo_teste) {
-            return $pausado ? HorarioFuncionamento::rotuloDoDia($canal->fechado_ate).' às '.$canal->fechado_ate->format('H:i') : null;
+            return $pausado ? $canal->fechado_ate->copy() : null;
         }
 
         if (! $pausado) {
-            return HorarioFuncionamento::proximoHorario();
+            return HorarioFuncionamento::proximaAberturaEm();
         }
 
         $fimDaPausa = $canal->fechado_ate;
 
         if (HorarioFuncionamento::estaAberto($fimDaPausa->copy()->addSecond())) {
-            return HorarioFuncionamento::rotuloDoDia($fimDaPausa).' às '.$fimDaPausa->format('H:i');
+            return $fimDaPausa->copy();
         }
 
-        return HorarioFuncionamento::proximoHorario($fimDaPausa);
+        return HorarioFuncionamento::proximaAberturaEm($fimDaPausa);
     }
 
     /**

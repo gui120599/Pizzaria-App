@@ -81,13 +81,25 @@ class HorarioFuncionamento extends Model
      * Próxima abertura depois de `$aPartirDe` (agora, por padrão), em texto:
      * "hoje às 18:00", "amanhã às 18:00", "na Sexta-feira às 18:00". O dia é
      * sempre dito em relação a hoje, mesmo quando a busca parte de outro
-     * momento (o fim de uma pausa dos apps, em SituacaoLojaService).
+     * momento (o fim de uma pausa dos apps, em SituacaoLojaService). O momento
+     * em si vem de proximaAberturaEm().
      */
     public static function proximoHorario(?CarbonInterface $aPartirDe = null): ?string
     {
+        $abertura = self::proximaAberturaEm($aPartirDe);
+
+        return $abertura !== null ? self::rotuloDaAbertura($abertura) : null;
+    }
+
+    /**
+     * Momento da próxima abertura depois de `$aPartirDe` (agora, por padrão):
+     * a próxima abertura ainda por vir no mesmo dia ou, senão, a primeira dos
+     * 7 dias seguintes. Null sem horário ativo.
+     */
+    public static function proximaAberturaEm(?CarbonInterface $aPartirDe = null): ?Carbon
+    {
         $inicio = $aPartirDe !== null ? Carbon::instance($aPartirDe) : Carbon::now();
 
-        // O dia do início ainda tem abertura futura?
         $mesmoDia = static::where('horario_dia_semana', $inicio->dayOfWeek)
             ->where('horario_ativo', true)
             ->where('horario_abertura', '>', $inicio->format('H:i:s'))
@@ -95,10 +107,9 @@ class HorarioFuncionamento extends Model
             ->first();
 
         if ($mesmoDia) {
-            return self::rotuloDoDia($inicio).' às '.substr($mesmoDia->horario_abertura, 0, 5);
+            return $inicio->copy()->setTimeFromTimeString((string) $mesmoDia->horario_abertura);
         }
 
-        // Próximos 7 dias
         for ($i = 1; $i <= 7; $i++) {
             $data = $inicio->copy()->addDays($i);
             $proximo = static::where('horario_dia_semana', $data->dayOfWeek)
@@ -107,11 +118,17 @@ class HorarioFuncionamento extends Model
                 ->first();
 
             if ($proximo) {
-                return self::rotuloDoDia($data).' às '.substr($proximo->horario_abertura, 0, 5);
+                return $data->setTimeFromTimeString((string) $proximo->horario_abertura);
             }
         }
 
         return null;
+    }
+
+    /** Texto da abertura num momento: "hoje às 18:00", "amanhã às 18:00", "no Sábado às 18:00". */
+    public static function rotuloDaAbertura(CarbonInterface $abertura): string
+    {
+        return self::rotuloDoDia($abertura).' às '.$abertura->format('H:i');
     }
 
     /** "hoje", "amanhã", "na Sexta-feira", "no Sábado" ou "no Domingo", em relação a hoje. */

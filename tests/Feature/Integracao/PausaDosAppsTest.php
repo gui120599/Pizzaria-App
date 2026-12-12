@@ -127,7 +127,8 @@ class PausaDosAppsTest extends TestCase
             ->assertOk()
             ->assertJsonPath('aberta', false)
             ->assertJsonPath('fechada_ate', $fimDaPausa)
-            ->assertJsonPath('proxima_abertura', 'hoje às 20:30');
+            ->assertJsonPath('proxima_abertura', 'hoje às 20:30')
+            ->assertJsonPath('proxima_abertura_em', $fimDaPausa);
 
         $this->withToken($this->token)
             ->postJson('/api/parceiros/v1/pedidos', $this->pedido([$this->item($this->canal->produtos()->first()->produto, 50.00)], subtotal: 50.00))
@@ -209,6 +210,7 @@ class PausaDosAppsTest extends TestCase
         $situacao = app(SituacaoLojaService::class)->para($this->canal->fresh());
         $this->assertFalse($situacao['aberta']);
         $this->assertSame('amanhã às 18:00', $situacao['proxima_abertura']);
+        $this->assertSame(Carbon::parse('2026-12-12 18:00:00')->toIso8601String(), $situacao['proxima_abertura_em']);
         $this->assertSame(Carbon::parse('2026-12-11 23:30:00')->toIso8601String(), $situacao['fechada_ate']);
     }
 

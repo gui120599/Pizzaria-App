@@ -69,6 +69,7 @@ info:
     | 409 | `pedido_indisponivel` | O pedido foi excluído no ERP. |
     | 422 | `pedido_invalido` | Corpo do pedido fora do formato ou recusado pelo cadastro. |
     | 429 | `limite_excedido` | Mais de 120 requisições por minuto no canal. |
+    | 500 | `erro_interno` | Erro inesperado no ERP. Tente de novo em instantes. |
 
     Em erro `5xx` ou falha de rede, reenvie a mesma requisição. O
     `POST /pedidos` é idempotente pelo `id_externo`: reenviar nunca cria um
@@ -330,6 +331,7 @@ paths:
                     aberta: true
                     tempo_estimado_minutos: 40
                     proxima_abertura: null
+                    proxima_abertura_em: null
                     fechada_ate: null
                     horarios:
                       - { dia_semana: 5, abre: '18:00', fecha: '23:30' }
@@ -340,6 +342,7 @@ paths:
                     aberta: false
                     tempo_estimado_minutos: 40
                     proxima_abertura: hoje às 18:00
+                    proxima_abertura_em: '2026-12-11T18:00:00-03:00'
                     fechada_ate: null
                     horarios:
                       - { dia_semana: 5, abre: '18:00', fecha: '23:30' }
@@ -350,6 +353,7 @@ paths:
                     aberta: false
                     tempo_estimado_minutos: 40
                     proxima_abertura: hoje às 20:30
+                    proxima_abertura_em: '2026-12-11T20:30:00-03:00'
                     fechada_ate: '2026-12-11T20:30:00-03:00'
                     horarios:
                       - { dia_semana: 5, abre: '18:00', fecha: '23:30' }
@@ -358,6 +362,8 @@ paths:
           $ref: '#/components/responses/NaoAutenticado'
         '429':
           $ref: '#/components/responses/LimiteExcedido'
+        '500':
+          $ref: '#/components/responses/ErroInterno'
 
   /catalogo:
     get:
@@ -462,6 +468,8 @@ paths:
           $ref: '#/components/responses/NaoAutenticado'
         '429':
           $ref: '#/components/responses/LimiteExcedido'
+        '500':
+          $ref: '#/components/responses/ErroInterno'
 
   /catalogo/versao:
     get:
@@ -491,6 +499,8 @@ paths:
           $ref: '#/components/responses/NaoAutenticado'
         '429':
           $ref: '#/components/responses/LimiteExcedido'
+        '500':
+          $ref: '#/components/responses/ErroInterno'
 
   /pedidos:
     post:
@@ -632,6 +642,8 @@ paths:
                       valores.total: ['Subtotal − desconto + taxa de entrega (R$ 97,00) não confere com o total (R$ 112,40).']
         '429':
           $ref: '#/components/responses/LimiteExcedido'
+        '500':
+          $ref: '#/components/responses/ErroInterno'
 
   /pedidos/{id_externo}:
     parameters:
@@ -698,6 +710,8 @@ paths:
                   $ref: '#/components/examples/PedidoIndisponivel'
         '429':
           $ref: '#/components/responses/LimiteExcedido'
+        '500':
+          $ref: '#/components/responses/ErroInterno'
 
   /pedidos/{id_externo}/cancelamento:
     parameters:
@@ -769,6 +783,8 @@ paths:
                   $ref: '#/components/examples/PedidoIndisponivel'
         '429':
           $ref: '#/components/responses/LimiteExcedido'
+        '500':
+          $ref: '#/components/responses/ErroInterno'
 
 webhooks:
   pedido.aceito:
@@ -982,6 +998,7 @@ webhooks:
                 aberta: true
                 tempo_estimado_minutos: 40
                 proxima_abertura: null
+                proxima_abertura_em: null
                 fechada_ate: null
                 horarios:
                   - { dia_semana: 5, abre: '18:00', fecha: '23:30' }
@@ -1010,6 +1027,7 @@ webhooks:
                 aberta: false
                 tempo_estimado_minutos: 40
                 proxima_abertura: hoje às 20:30
+                proxima_abertura_em: '2026-12-11T20:30:00-03:00'
                 fechada_ate: '2026-12-11T20:30:00-03:00'
                 horarios:
                   - { dia_semana: 5, abre: '18:00', fecha: '23:30' }
@@ -1148,12 +1166,21 @@ components:
           example:
             erro: limite_excedido
             mensagem: Limite de requisições por minuto excedido. Tente novamente em instantes.
+    ErroInterno:
+      description: Erro inesperado no ERP. Reenvie a mesma requisição em instantes (o `POST /pedidos` é idempotente pelo `id_externo`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Erro'
+          example:
+            erro: erro_interno
+            mensagem: Erro interno. Tente novamente em instantes.
 
   schemas:
     Loja:
       type: object
       description: Situação da loja para o canal.
-      required: [aberta, tempo_estimado_minutos, proxima_abertura, fechada_ate, horarios]
+      required: [aberta, tempo_estimado_minutos, proxima_abertura, proxima_abertura_em, fechada_ate, horarios]
       properties:
         aberta:
           type: boolean
@@ -1167,8 +1194,17 @@ components:
             Texto em português para mostrar ao cliente quando a loja está
             fechada ("hoje às 18:00", "amanhã às 18:00", "no Sábado às 18:00").
             `null` quando aberta ou sem previsão. Não é uma data: para
-            programar, use `horarios` e `fechada_ate`.
+            programar, use `proxima_abertura_em`.
           examples: [hoje às 18:00]
+        proxima_abertura_em:
+          type: [string, 'null']
+          format: date-time
+          description: |
+            O mesmo momento de `proxima_abertura`, em ISO-8601: o fim da pausa
+            feita pela loja (quando o horário de funcionamento continua aberto
+            depois dela) ou a próxima abertura pelo horário. `null` quando
+            aberta ou sem previsão.
+          examples: ['2026-12-11T18:00:00-03:00']
         fechada_ate:
           type: [string, 'null']
           format: date-time
@@ -1551,6 +1587,7 @@ components:
             - pedido_indisponivel
             - pedido_invalido
             - limite_excedido
+            - erro_interno
         mensagem:
           type: string
           description: Texto em português para pessoas. Pode mudar; não use para decidir.

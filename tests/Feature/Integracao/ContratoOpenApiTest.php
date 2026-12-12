@@ -106,7 +106,7 @@ class ContratoOpenApiTest extends TestCase
         $this->get(route('parceiros.api.docs'))
             ->assertOk()
             ->assertSee('<meta name="robots" content="noindex">', false)
-            ->assertSee('https://cdn.redoc.ly/redoc/latest/bundles/redoc.standalone.js', false)
+            ->assertSee('https://cdn.redoc.ly/redoc/v2.5.1/bundles/redoc.standalone.js', false)
             ->assertSee('spec-url="'.route('parceiros.openapi').'"', false);
 
         $this->assertDatabaseCount('integracao_mensagens', 0);

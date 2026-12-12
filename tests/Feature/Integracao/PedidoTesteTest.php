@@ -374,7 +374,8 @@ class PedidoTesteTest extends TestCase
         $this->withToken($this->token)->getJson('/api/parceiros/v1/loja')
             ->assertOk()
             ->assertJsonPath('aberta', false)
-            ->assertJsonPath('proxima_abertura', 'hoje às 09:30');
+            ->assertJsonPath('proxima_abertura', 'hoje às 09:30')
+            ->assertJsonPath('proxima_abertura_em', now()->addMinutes(30)->toIso8601String());
 
         $this->enviar($this->umaPizza())->assertConflict()->assertJsonPath('erro', 'loja_fechada');
         $this->assertSame(0, PedidoExterno::count());

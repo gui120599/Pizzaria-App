@@ -113,6 +113,7 @@ class VigiaDoCanalTest extends TestCase
         $this->assertSame(EventoIntegracaoEnum::LOJA_FECHADA->value, $fechada->tipo);
         $this->assertFalse($fechada->payload['dados']['aberta']);
         $this->assertSame('na Sexta-feira às 18:00', $fechada->payload['dados']['proxima_abertura']);
+        $this->assertSame(now()->setDateTime(2026, 12, 18, 18, 0)->toIso8601String(), $fechada->payload['dados']['proxima_abertura_em']);
         $this->assertFalse($this->canal->fresh()->loja_aberta_avisada);
 
         $this->travelTo('2026-12-18 19:00:00');

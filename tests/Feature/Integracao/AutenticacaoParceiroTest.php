@@ -7,6 +7,7 @@ use App\Enums\StatusMensagemEnum;
 use App\Models\CanalIntegracao;
 use App\Models\IntegracaoMensagem;
 use App\Services\Integracao\RegistroMensagensService;
+use App\Services\Integracao\SituacaoLojaService;
 use App\Services\Integracao\TokenCanalService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
@@ -162,6 +163,21 @@ class AutenticacaoParceiroTest extends TestCase
         $this->withToken($token)->post(self::URL_LOJA)
             ->assertMethodNotAllowed()
             ->assertJsonPath('erro', 'metodo_nao_permitido');
+    }
+
+    public function test_erro_inesperado_no_prefixo_responde_500_no_formato_do_contrato_e_e_reportado(): void
+    {
+        Exceptions::fake();
+        [, $token] = $this->canalComToken();
+        $this->mock(SituacaoLojaService::class)
+            ->shouldReceive('para')
+            ->andThrow(new RuntimeException('banco fora'));
+
+        $this->withToken($token)->getJson(self::URL_LOJA)
+            ->assertInternalServerError()
+            ->assertExactJson(['erro' => 'erro_interno', 'mensagem' => 'Erro interno. Tente novamente em instantes.']);
+
+        Exceptions::assertReported(RuntimeException::class);
     }
 
     public function test_requisicao_nao_get_grava_corpo_e_resposta(): void
