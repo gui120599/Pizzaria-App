@@ -16,6 +16,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use Mockery\MockInterface;
 use RuntimeException;
 use Tests\TestCase;
@@ -96,6 +97,36 @@ class EnviarMensagensIntegracaoCommandTest extends TestCase
         $this->assertSame(StatusMensagemEnum::ENVIADO, $emPreparo->refresh()->status);
         $this->assertSame(['pedido.aceito', 'pedido.em_preparo'], Http::recorded()->map(fn (array $par): string => $par[0]->header('X-Evento')[0])->all());
         Http::assertSent(fn (Request $request): bool => $request->header('X-Tentativa')[0] === '2');
+    }
+
+    public function test_evento_de_pedido_de_teste_atras_de_um_anterior_em_espera_fica_de_fora(): void
+    {
+        Http::preventStrayRequests();
+        Http::fake([self::URL => Http::response('', 200)]);
+        $canal = $this->canal(['modo_teste' => true]);
+        $deTeste = fn (EventoIntegracaoEnum $evento, string $idExterno, array $atributos = []): IntegracaoMensagem => $this->pendente($canal, $evento, $atributos + [
+            'payload' => ['evento' => $evento->value, 'id_evento' => (string) Str::uuid(), 'ocorrido_em' => now()->toIso8601String(), 'dados' => ['pedido_id' => null, 'id_externo' => $idExterno]],
+        ]);
+        $aceito = $deTeste(EventoIntegracaoEnum::PEDIDO_ACEITO, 'APPX-1', ['tentativas' => 1, 'proxima_tentativa_em' => now()->addMinutes(5)]);
+        $emPreparo = $deTeste(EventoIntegracaoEnum::PEDIDO_EM_PREPARO, 'APPX-1');
+        $deOutroPedido = $deTeste(EventoIntegracaoEnum::PEDIDO_EM_PREPARO, 'APPX-2');
+
+        $this->artisan('integracao:enviar-mensagens')
+            ->expectsOutput('Enviadas: 1. Reagendadas: 0. Falharam: 0. Puladas: 0.')
+            ->assertSuccessful();
+
+        $this->assertSame(StatusMensagemEnum::PENDENTE, $emPreparo->refresh()->status);
+        $this->assertSame(0, $emPreparo->tentativas);
+        $this->assertSame(StatusMensagemEnum::ENVIADO, $deOutroPedido->refresh()->status);
+
+        $this->travel(5)->minutes();
+
+        $this->artisan('integracao:enviar-mensagens')
+            ->expectsOutput('Enviadas: 2. Reagendadas: 0. Falharam: 0. Puladas: 0.')
+            ->assertSuccessful();
+
+        $this->assertSame(StatusMensagemEnum::ENVIADO, $aceito->refresh()->status);
+        $this->assertSame(['pedido.em_preparo', 'pedido.aceito', 'pedido.em_preparo'], Http::recorded()->map(fn (array $par): string => $par[0]->header('X-Evento')[0])->all());
     }
 
     public function test_segredo_que_nao_decifra_conta_a_tentativa_e_o_lote_segue_com_as_outras(): void

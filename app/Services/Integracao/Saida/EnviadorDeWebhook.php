@@ -244,19 +244,30 @@ class EnviadorDeWebhook
             ->update(['proxima_tentativa_em' => null]);
     }
 
-    /** D36: a mensagem de um pedido só sai depois que as anteriores dele saíram ou falharam. */
+    /**
+     * D36: a mensagem de um pedido só sai depois que as anteriores dele saíram
+     * ou falharam. O pedido de teste (D45) não tem pedido no ERP: o evento
+     * `pedido.*` dele sai com `pedido_id` nulo e é identificado pelo canal e
+     * pelo `dados.id_externo` do corpo (IntegracaoMensagem::scopeDoMesmoPedidoDeTeste).
+     */
     private function temAnteriorPendenteDoPedido(IntegracaoMensagem $mensagem): bool
     {
-        if ($mensagem->pedido_id === null) {
+        $anteriores = IntegracaoMensagem::query()
+            ->where('direcao', DirecaoMensagemEnum::SAIDA->value)
+            ->where('status', StatusMensagemEnum::PENDENTE->value)
+            ->where('id', '<', $mensagem->id);
+
+        if ($mensagem->pedido_id !== null) {
+            return $anteriores->where('pedido_id', $mensagem->pedido_id)->exists();
+        }
+
+        $idExterno = $mensagem->idExternoDoPedidoDeTeste();
+
+        if ($idExterno === null) {
             return false;
         }
 
-        return IntegracaoMensagem::query()
-            ->where('pedido_id', $mensagem->pedido_id)
-            ->where('direcao', DirecaoMensagemEnum::SAIDA->value)
-            ->where('status', StatusMensagemEnum::PENDENTE->value)
-            ->where('id', '<', $mensagem->id)
-            ->exists();
+        return $anteriores->doMesmoPedidoDeTeste((int) $mensagem->canal_id, $idExterno)->exists();
     }
 
     private function postar(IntegracaoMensagem $mensagem, CanalIntegracao $canal, bool $tentativaUnica): ResultadoEnvio

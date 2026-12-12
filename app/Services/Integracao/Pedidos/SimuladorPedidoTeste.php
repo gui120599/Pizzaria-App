@@ -2,8 +2,11 @@
 
 namespace App\Services\Integracao\Pedidos;
 
+use App\Enums\DirecaoMensagemEnum;
 use App\Enums\EventoIntegracaoEnum;
+use App\Enums\StatusMensagemEnum;
 use App\Exceptions\SimulacaoPedidoTesteException;
+use App\Models\IntegracaoMensagem;
 use App\Models\PedidoExterno;
 use App\Services\Integracao\Saida\PublicadorDeEventos;
 use Illuminate\Support\Facades\DB;
@@ -28,8 +31,9 @@ use Illuminate\Support\Str;
  * deStatusExterno) com `dados` de SituacaoPedidoExterno::de(), na mesma
  * transação. O corpo é igual ao de um pedido real no mesmo status, com
  * `pedido_id` nulo. A mensagem de saída fica sem pedido (não há pedido no
- * ERP), então não entra na ordem por pedido da D36; na prática a ordem vem do
- * próprio ritmo do simulador (um passo por clique ou por minuto).
+ * ERP); a ordem por pedido da D36 vale do mesmo jeito, pelo canal e pelo
+ * `dados.id_externo` do corpo (EnviadorDeWebhook). O avanço automático
+ * também espera: não anda o pedido enquanto houver aviso dele pendente.
  *
  * Transição que não vale para o status atual lança
  * SimulacaoPedidoTesteException (mensagem em pt-BR, para a tela mostrar).
@@ -155,7 +159,11 @@ class SimuladorPedidoTeste
      * "Teste de recusa". O status é lido com o pedido travado, então dois
      * avanços ao mesmo tempo não pulam passo.
      *
-     * @return bool se o pedido andou (false quando já está num status terminal)
+     * Com aviso `pedido.*` do pedido ainda pendente (o webhook do parceiro
+     * falhou e está em retentativa), o pedido fica parado até o aviso sair ou
+     * falhar de vez: assim os avisos não se acumulam atrás do que falhou.
+     *
+     * @return bool se o pedido andou (false quando já está num status terminal ou espera um aviso pendente)
      *
      * @throws SimulacaoPedidoTesteException quando o pedido não é de teste
      */
@@ -165,6 +173,10 @@ class SimuladorPedidoTeste
 
         return DB::transaction(function () use ($pedidoExterno): bool {
             $registro = $this->travar($pedidoExterno);
+
+            if (self::temAvisoPendente($registro)) {
+                return false;
+            }
 
             [$acao, $atributos] = match ($registro->status_externo) {
                 StatusExternoPedido::AGUARDANDO_ACEITE => self::pedeRecusa($registro)
@@ -209,6 +221,16 @@ class SimuladorPedidoTeste
         }
 
         return false;
+    }
+
+    /** Se há aviso `pedido.*` de saída do pedido de teste ainda pendente no canal. */
+    public static function temAvisoPendente(PedidoExterno $pedidoExterno): bool
+    {
+        return IntegracaoMensagem::query()
+            ->where('direcao', DirecaoMensagemEnum::SAIDA->value)
+            ->where('status', StatusMensagemEnum::PENDENTE->value)
+            ->doMesmoPedidoDeTeste((int) $pedidoExterno->canal_id, (string) $pedidoExterno->id_externo)
+            ->exists();
     }
 
     /**

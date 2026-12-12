@@ -3,6 +3,7 @@
 namespace Tests\Feature\Integracao;
 
 use App\Enums\DirecaoMensagemEnum;
+use App\Enums\StatusMensagemEnum;
 use App\Exceptions\SimulacaoPedidoTesteException;
 use App\Models\CanalIntegracao;
 use App\Models\IntegracaoMensagem;
@@ -63,10 +64,23 @@ class SimuladorPedidoTesteTest extends TestCase
         return IntegracaoMensagem::query()->where('direcao', DirecaoMensagemEnum::SAIDA)->latest('id')->firstOrFail()->payload['dados'];
     }
 
-    private function simularVezes(int $vezes): void
+    /**
+     * Roda o comando `$vezes` vezes, um minuto entre elas. Com `$entregarAvisos`,
+     * os avisos gravados em cada execução viram `enviado` antes da seguinte,
+     * como se o webhook do parceiro tivesse respondido 2xx.
+     */
+    private function simularVezes(int $vezes, bool $entregarAvisos = true): void
     {
         for ($i = 0; $i < $vezes; $i++) {
             $this->artisan('integracao:simular-pedidos-teste')->assertSuccessful();
+
+            if ($entregarAvisos) {
+                IntegracaoMensagem::query()
+                    ->where('direcao', DirecaoMensagemEnum::SAIDA)
+                    ->where('status', StatusMensagemEnum::PENDENTE)
+                    ->update(['status' => StatusMensagemEnum::ENVIADO->value, 'tentativas' => 1, 'enviado_em' => now()]);
+            }
+
             $this->travel(1)->minutes();
         }
     }
@@ -223,6 +237,27 @@ class SimuladorPedidoTesteTest extends TestCase
 
         $this->assertSame(StatusExternoPedido::CONCLUIDO, $pedido->refresh()->status_externo);
         $this->assertCount(4, $this->eventos());
+    }
+
+    public function test_comando_nao_avanca_o_pedido_com_aviso_pendente_ate_o_aviso_sair(): void
+    {
+        $pedido = $this->pedidoDeTeste(['id_externo' => 'APPX-20']);
+        $outro = $this->pedidoDeTeste(['id_externo' => 'APPX-21']);
+
+        $this->simularVezes(1, entregarAvisos: false);
+        $aceitoDoPedido = IntegracaoMensagem::query()->where('payload->dados->id_externo', 'APPX-20')->sole();
+        IntegracaoMensagem::query()->where('payload->dados->id_externo', 'APPX-21')->update(['status' => StatusMensagemEnum::ENVIADO->value]);
+        $aceitoDoPedido->update(['tentativas' => 1, 'proxima_tentativa_em' => now()->addMinute(), 'ultimo_erro' => 'O app respondeu HTTP 500.']);
+
+        $this->simularVezes(2, entregarAvisos: false);
+
+        $this->assertSame(StatusExternoPedido::ACEITO, $pedido->refresh()->status_externo, 'Espera o pedido.aceito sair.');
+        $this->assertSame(StatusExternoPedido::EM_PREPARO, $outro->refresh()->status_externo, 'O aviso pendente de um pedido não segura o outro.');
+
+        $aceitoDoPedido->update(['status' => StatusMensagemEnum::FALHOU->value, 'tentativas' => 5]);
+        $this->simularVezes(1, entregarAvisos: false);
+
+        $this->assertSame(StatusExternoPedido::EM_PREPARO, $pedido->refresh()->status_externo, 'Depois que o aviso falha de vez, o pedido volta a andar.');
     }
 
     public function test_recusar_na_observacao_do_pedido_ou_do_item_recusa_no_primeiro_passo(): void

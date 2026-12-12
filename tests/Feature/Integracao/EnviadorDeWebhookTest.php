@@ -244,6 +244,37 @@ class EnviadorDeWebhookTest extends TestCase
         $this->assertSame(['pedido.aceito', 'pedido.em_preparo'], Http::recorded()->map(fn (array $par): string => $par[0]->header('X-Evento')[0])->all());
     }
 
+    public function test_evento_de_pedido_de_teste_espera_o_anterior_do_mesmo_id_externo_no_canal(): void
+    {
+        Http::fake([self::URL => Http::response('', 200)]);
+        $canal = $this->canal(['modo_teste' => true]);
+        $outroCanal = $this->canal(['modo_teste' => true]);
+        $deTeste = fn (CanalIntegracao $canal, EventoIntegracaoEnum $evento, string $idExterno): IntegracaoMensagem => $this->pendente($canal, $evento, [
+            'payload' => ['evento' => $evento->value, 'id_evento' => (string) Str::uuid(), 'ocorrido_em' => now()->toIso8601String(), 'dados' => ['pedido_id' => null, 'id_externo' => $idExterno]],
+        ]);
+        $aceito = $deTeste($canal, EventoIntegracaoEnum::PEDIDO_ACEITO, 'APPX-1');
+        $emPreparo = $deTeste($canal, EventoIntegracaoEnum::PEDIDO_EM_PREPARO, 'APPX-1');
+        $deOutroPedido = $deTeste($canal, EventoIntegracaoEnum::PEDIDO_EM_PREPARO, 'APPX-2');
+        $mesmoIdEmOutroCanal = $deTeste($outroCanal, EventoIntegracaoEnum::PEDIDO_EM_PREPARO, 'APPX-1');
+
+        $this->assertTrue($this->enviador()->enviar($emPreparo)->foiPulado());
+        Http::assertNothingSent();
+        $this->assertSame(0, $emPreparo->refresh()->tentativas);
+        $this->assertNull($emPreparo->proxima_tentativa_em);
+
+        $this->assertTrue($this->enviador()->enviar($deOutroPedido)->foiEnviado());
+        $this->assertTrue($this->enviador()->enviar($mesmoIdEmOutroCanal)->foiEnviado());
+
+        $this->enviador()->enviar($aceito);
+        $this->enviador()->enviar($emPreparo);
+
+        $this->assertSame(StatusMensagemEnum::ENVIADO, $emPreparo->refresh()->status);
+        $this->assertSame(
+            ['pedido.em_preparo', 'pedido.em_preparo', 'pedido.aceito', 'pedido.em_preparo'],
+            Http::recorded()->map(fn (array $par): string => $par[0]->header('X-Evento')[0])->all(),
+        );
+    }
+
     public function test_canal_inativo_nao_gasta_tentativa_e_a_mensagem_sai_quando_ele_volta(): void
     {
         Http::fake([self::URL => Http::response('', 200)]);

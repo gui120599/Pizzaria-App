@@ -81,7 +81,9 @@ class IntegracaoEnviarMensagens extends Command
      * ativos com URL, por ordem de id. Deixa de fora a que tem uma anterior
      * do mesmo pedido pendente e ainda não vencida (D36): ela só seria pulada
      * e gastaria lugar no lote. Se a anterior está vencida, vem antes na lista
-     * e, saindo, libera esta na mesma passada.
+     * e, saindo, libera esta na mesma passada. O evento `pedido.*` de pedido
+     * de teste (D45, `pedido_id` nulo) segue a mesma regra, com o pedido
+     * identificado pelo canal e pelo `dados.id_externo` do corpo.
      *
      * @return Builder<IntegracaoMensagem>
      */
@@ -104,6 +106,19 @@ class IntegracaoEnviarMensagens extends Command
                 ->selectRaw('1')
                 ->from('integracao_mensagens as anterior')
                 ->whereColumn('anterior.pedido_id', 'integracao_mensagens.pedido_id')
+                ->whereColumn('anterior.id', '<', 'integracao_mensagens.id')
+                ->where('anterior.direcao', DirecaoMensagemEnum::SAIDA->value)
+                ->where('anterior.status', StatusMensagemEnum::PENDENTE->value)
+                ->where('anterior.proxima_tentativa_em', '>', $agora))
+            ->whereNotExists(fn (QueryBuilder $query) => $query
+                ->selectRaw('1')
+                ->from('integracao_mensagens as anterior')
+                ->whereNull('integracao_mensagens.pedido_id')
+                ->where('integracao_mensagens.tipo', 'like', IntegracaoMensagem::PREFIXO_EVENTO_PEDIDO.'%')
+                ->whereNull('anterior.pedido_id')
+                ->where('anterior.tipo', 'like', IntegracaoMensagem::PREFIXO_EVENTO_PEDIDO.'%')
+                ->whereColumn('anterior.canal_id', 'integracao_mensagens.canal_id')
+                ->whereColumn('anterior.payload->dados->id_externo', 'integracao_mensagens.payload->dados->id_externo')
                 ->whereColumn('anterior.id', '<', 'integracao_mensagens.id')
                 ->where('anterior.direcao', DirecaoMensagemEnum::SAIDA->value)
                 ->where('anterior.status', StatusMensagemEnum::PENDENTE->value)

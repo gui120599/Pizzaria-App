@@ -21,6 +21,9 @@ class IntegracaoMensagem extends Model
     /** @use HasFactory<IntegracaoMensagemFactory> */
     use HasFactory;
 
+    /** Prefixo do `tipo` dos eventos de pedido (`pedido.aceito`, `pedido.pronto`...). */
+    public const PREFIXO_EVENTO_PEDIDO = 'pedido.';
+
     protected $table = 'integracao_mensagens';
 
     protected $fillable = [
@@ -82,6 +85,42 @@ class IntegracaoMensagem extends Model
             ->where('direcao', DirecaoMensagemEnum::SAIDA->value)
             ->where('status', StatusMensagemEnum::FALHOU->value)
             ->where('tipo', '<>', EventoIntegracaoEnum::TESTE_PING->value);
+    }
+
+    /**
+     * Eventos `pedido.*` de um pedido de teste (D45): sem `pedido_id` (não há
+     * pedido no ERP), identificados pelo canal e pelo `dados.id_externo` do
+     * corpo. Base da ordem por pedido (D36) desses eventos.
+     *
+     * @param  Builder<IntegracaoMensagem>  $query
+     * @param  string|list<string>  $idExterno
+     * @return Builder<IntegracaoMensagem>
+     */
+    public function scopeDoMesmoPedidoDeTeste(Builder $query, int $canalId, string|array $idExterno): Builder
+    {
+        $query
+            ->where('canal_id', $canalId)
+            ->whereNull('pedido_id')
+            ->where('tipo', 'like', self::PREFIXO_EVENTO_PEDIDO.'%');
+
+        return is_array($idExterno)
+            ? $query->whereIn('payload->dados->id_externo', $idExterno)
+            : $query->where('payload->dados->id_externo', $idExterno);
+    }
+
+    /**
+     * O `dados.id_externo` de um evento `pedido.*` sem `pedido_id` (pedido de
+     * teste, D45), ou null quando a mensagem não é um desses.
+     */
+    public function idExternoDoPedidoDeTeste(): ?string
+    {
+        if ($this->pedido_id !== null || ! str_starts_with((string) $this->tipo, self::PREFIXO_EVENTO_PEDIDO)) {
+            return null;
+        }
+
+        $idExterno = $this->payload['dados']['id_externo'] ?? null;
+
+        return is_scalar($idExterno) && (string) $idExterno !== '' ? (string) $idExterno : null;
     }
 
     /** Se é um aviso de saída que falhou e pede atenção (mesma regra de scopeFalhasDeAviso). */
