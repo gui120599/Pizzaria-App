@@ -287,7 +287,7 @@ Levantamento de 11/12/2026, feito por agente Explore com arquivo e linha.
 - `valor_fatia` dos sabores é rateado pelo percentual (D18 à risca). O balcão rateia pelo preço de cada sabor; nenhum código lê esse campo hoje.
 - `calcularReceitaVendas` e `RelatorioFechamentoCaixaService::pagamentos()` **mantêm** a forma fora do caixa: a contabilização (D25) precisa da receita. Sai só do esperado da gaveta.
 - `TotaisPedidoService` (guard de combo e cupom) entrou na Tarefa 3, porque `gravar()` já recalcula.
-- O teste de "Recusar" fica no menu ⋮ do card (como o "Rejeitar" de hoje), não num botão solto.
+- O botão "Recusar" fica no menu ⋮ do card (como o "Rejeitar" de hoje), não num botão solto.
 
 **Revisão (`laravel-reviewer`), 3 achados importantes corrigidos:**
 1. NFC-e só dependia da flag da forma. Agora `Venda::temPedidoDeAppParceiro()` barra o reenvio manual, o lote, o reemitir rejeitadas, a emissão automática e o próprio `NfeIoService::emitir`. O canal só aceita forma fora do caixa e sem NFC-e automática, e a correção de pagamento separa as formas.
@@ -295,5 +295,7 @@ Levantamento de 11/12/2026, feito por agente Explore com arquivo e linha.
 3. PDV legado (`/ItemVenda/AddPedido` e afins) recusa pedido de app.
 
 Nits corrigidos: `validated()` no payload, 409 `pedido_indisponivel` para pedido excluído, texto do alerta por status, cancelamento pedido pelo app → `cancelado` (D27 ajustado), "Entrega pelo app" no card, comanda e cozinha, link de acompanhamento escondido. Não adotado: bloquear `cancelarEntregue` em pedido de app (é o jeito previsto de desfazer um "Retirado" por engano).
+
+**Bateria final:** 850 testes OK (Integracao inteiro + Totais, Combo, Cupom, CardapioCheckout, AtenderPedido, OperarVenda, Stone, Relâmpago, Promoção adicional, Cortesia, Finalização de venda, Contabilização), mais as baterias de painel, NFC-e, fechamento e cozinha rodadas nas correções.
 
 **QA no navegador** (cópia do dev `testing_apps_qa`): criar forma do canal; 4 pedidos pela API (meio a meio com borda e desconto, preço divergente, pausado, soma errada → 422, reenvio → 200); aceitar com tempo → em preparo → pronto → retirado gerou a venda na forma do canal, sem NFC-e e sem pendência de nota; recusar com motivo; cancelamento pelo app em Novos (automático) e em preparo (409 + alerta vermelho no card). Sem erros no console.
