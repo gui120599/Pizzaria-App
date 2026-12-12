@@ -131,7 +131,15 @@ class AtenderPedido extends Page
 
     public ?string $statusSelecionado = null;
 
+    #[Locked]
     public bool $somenteLeitura = false;
+
+    /**
+     * Pedido de app de delivery parceiro (D21): abre somente leitura e mostra
+     * este aviso no lugar do aviso de status.
+     */
+    #[Locked]
+    public ?string $avisoAppParceiro = null;
 
     // ── Cobrança na maquininha Stone (recebimento direto no pedido) ────────
     public bool $modalStoneAberta = false;
@@ -244,7 +252,8 @@ class AtenderPedido extends Page
         $this->observacao = (string) ($pedido->pedido_observacao_pagamento ?? '');
         $this->cupomId = $pedido->pedido_cupom_id;
         $this->cupomCodigo = (string) ($pedido->cupom?->cupom_codigo ?? '');
-        $this->somenteLeitura = in_array($pedido->pedido_status, self::STATUS_SOMENTE_LEITURA, true);
+        $this->avisoAppParceiro = $pedido->ehDeAppParceiro() ? $pedido->avisoEdicaoAppParceiro() : null;
+        $this->somenteLeitura = in_array($pedido->pedido_status, self::STATUS_SOMENTE_LEITURA, true) || $this->avisoAppParceiro !== null;
 
         $this->itensCarrinho = $this->carregarItensDoBanco($pedido->id);
 

@@ -26,6 +26,7 @@ use RuntimeException;
  *
  * Só item que ainda não foi lançado numa venda muda aqui: item já no carrinho
  * do caixa é retirado, marcado e lançado de novo pelo PDV (OperarVenda).
+ * Pedido de app de delivery parceiro não recebe nem perde cortesia (D21).
  */
 class CortesiaService
 {
@@ -93,6 +94,10 @@ class CortesiaService
             }
 
             $pedido = $this->totais->travar((int) $pedidoIds->first());
+
+            if ($pedido->ehDeAppParceiro()) {
+                throw new RuntimeException('Pedido de app de delivery não aceita cortesia: '.$pedido->avisoEdicaoAppParceiro());
+            }
 
             if (in_array($pedido->pedido_status, [StatusPedidoEnum::INICIADO->value, StatusPedidoEnum::CANCELADO->value, StatusPedidoEnum::FINALIZADO->value], true)) {
                 throw new RuntimeException('Este pedido não aceita mais cortesia (rascunho, cancelado ou finalizado).');

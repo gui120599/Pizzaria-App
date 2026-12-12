@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Enums\PedidoOrigemEnum;
 use App\Enums\StatusPedidoEnum;
 use App\Models\ItensPedido;
 use App\Models\Pedido;
@@ -96,7 +95,7 @@ class TotaisPedidoService
      */
     private function aceitaPromocoesDoErp(Pedido $pedido): bool
     {
-        return $pedido->pedido_origem !== PedidoOrigemEnum::APP_PARCEIRO;
+        return ! $pedido->ehDeAppParceiro();
     }
 
     /**

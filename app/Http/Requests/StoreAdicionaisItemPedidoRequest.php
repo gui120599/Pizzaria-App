@@ -2,10 +2,16 @@
 
 namespace App\Http\Requests;
 
+use App\Http\Requests\Concerns\RecusaPedidoDeAppParceiro;
+use App\Models\ItensPedido;
+use App\Models\Pedido;
+use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 
 class StoreAdicionaisItemPedidoRequest extends FormRequest
 {
+    use RecusaPedidoDeAppParceiro;
+
     /**
      * Determine if the user is authorized to make this request.
      */
@@ -17,12 +23,17 @@ class StoreAdicionaisItemPedidoRequest extends FormRequest
     /**
      * Get the validation rules that apply to the request.
      *
-     * @return array<string, \Illuminate\Contracts\Validation\ValidationRule|array<mixed>|string>
+     * @return array<string, ValidationRule|array<mixed>|string>
      */
     public function rules(): array
     {
         return [
             //
         ];
+    }
+
+    protected function pedidoAlterado(): ?Pedido
+    {
+        return ItensPedido::find($this->integer('item_pedidoId'))?->pedido;
     }
 }

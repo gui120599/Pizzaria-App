@@ -219,6 +219,27 @@ class Pedido extends Model
         return $this->hasOne(PedidoExterno::class, 'pedido_id');
     }
 
+    /**
+     * Pedido recebido de um app de delivery parceiro (D21): itens, preço e
+     * desconto são os que o app cobrou. Nenhuma promoção, cortesia ou edição
+     * do ERP mexe nele; ajuste vira recusa ou cancelamento.
+     */
+    public function ehDeAppParceiro(): bool
+    {
+        return $this->pedido_origem === PedidoOrigemEnum::APP_PARCEIRO;
+    }
+
+    /**
+     * Por que o pedido de app não pode ser alterado, com o nome do app (pt-BR,
+     * para aviso de tela e mensagem de erro).
+     */
+    public function avisoEdicaoAppParceiro(): string
+    {
+        $canal = $this->pedidoExterno?->canal?->nome;
+
+        return 'Pedido do app '.($canal ?? 'de delivery').': itens e preço vêm do app; para mudar, recuse ou cancele.';
+    }
+
     /** Forma de pagamento combinada com o cliente no atendimento — dado informativo, não uma cobrança real (ver PagamentosPedido). */
     public function pagamentosCombinados()
     {
@@ -302,6 +323,18 @@ class Pedido extends Model
     public function scopeReais(Builder $query): Builder
     {
         return $query->where($query->qualifyColumn('pedido_status'), '!=', StatusPedidoEnum::INICIADO->value);
+    }
+
+    /**
+     * Tudo menos pedido de app de delivery parceiro (D28): telas e comandos
+     * legados que lançam, editam ou cancelam pedido por conta própria (PDV,
+     * pedidos:zerar-iniciados, /confirmacoes) não podem pegar um pedido de app.
+     *
+     * @return Builder<self>
+     */
+    public function scopeExcetoAppParceiro(Builder $query): Builder
+    {
+        return $query->where($query->qualifyColumn('pedido_origem'), '!=', PedidoOrigemEnum::APP_PARCEIRO->value);
     }
 
     /**

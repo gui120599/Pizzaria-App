@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Enums\PedidoOrigemEnum;
 use App\Enums\StonePedidoModo;
 use App\Enums\StonePedidoStatus;
 use App\Exceptions\StoneConnectException;
@@ -168,6 +169,19 @@ class StoneElegibilidadeValorDevidoTest extends TestCase
         $venda = Venda::create(['venda_status' => 'FINALIZADA']);
         $recebido->update(['pedido_venda_id' => $venda->id]);
         $this->assertFalse($this->stone->elegibilidade($recebido->fresh())['elegivel']);
+    }
+
+    public function test_pedido_de_app_de_delivery_nao_e_elegivel(): void
+    {
+        $this->maquininhaConnect();
+
+        $pedido = $this->pedidoComTotal(80);
+        $pedido->update(['pedido_origem' => PedidoOrigemEnum::APP_PARCEIRO]);
+
+        $elegibilidade = $this->stone->elegibilidade($pedido->fresh());
+
+        $this->assertFalse($elegibilidade['elegivel']);
+        $this->assertStringContainsString('cobrado pelo app', (string) $elegibilidade['motivo']);
     }
 
     public function test_pedido_lancado_em_venda_do_pdv_nao_e_elegivel_mas_o_da_propria_cobranca_stone_continua(): void

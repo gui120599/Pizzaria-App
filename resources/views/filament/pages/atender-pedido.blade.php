@@ -1,5 +1,10 @@
 <x-filament-panels::page>
-    @if ($somenteLeitura)
+    @if ($avisoAppParceiro)
+        <div class="flex items-start gap-2 px-4 py-3 mb-4 bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 rounded-xl text-amber-700 dark:text-amber-400 text-sm">
+            <x-heroicon-o-lock-closed class="h-5 w-5 shrink-0" />
+            <span>{{ $avisoAppParceiro }}</span>
+        </div>
+    @elseif ($somenteLeitura)
         <div class="flex items-start gap-2 px-4 py-3 mb-4 bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 rounded-xl text-amber-700 dark:text-amber-400 text-sm">
             <x-heroicon-o-lock-closed class="h-5 w-5 shrink-0" />
             <span>Este pedido já está em <strong>{{ $statusSelecionado }}</strong> e não pode mais ter conteúdo editado. Use a tela de origem (OperarVenda/cancelamento) para outras ações.</span>
