@@ -276,6 +276,9 @@ info:
       por minuto: `aguardando_aceite → aceito` (tempo estimado 30 min)
       `→ em_preparo → pronto → retirado → concluido`, com os mesmos eventos
       `pedido.*` do pedido real. A loja também pode avançar à mão;
+    - o simulador **espera o aviso anterior**: se o webhook de um pedido falhar,
+      aquele pedido fica parado até o aviso ser entregue (nas retentativas ou
+      num reenvio) ou desistido, para os eventos chegarem na ordem;
     - para testar a recusa, escreva `#recusar` na `observacao` do pedido (ou
       de um item): no primeiro passo ele é recusado com o motivo "Teste de
       recusa";
@@ -1535,7 +1538,7 @@ components:
           description: Previsão de preparo informada pela loja no aceite.
         motivo:
           type: [string, 'null']
-          description: Motivo da recusa ou do cancelamento; `null` nos demais status.
+          description: Motivo da recusa ou do cancelamento, em texto livre para exibir (por exemplo "Produto indisponível (Acabou a massa de borda)"); não use para lógica. `null` nos demais status.
         alertas:
           type: array
           items:
