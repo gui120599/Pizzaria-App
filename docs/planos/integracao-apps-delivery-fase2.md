@@ -277,3 +277,23 @@ Levantamento de 11/12/2026, feito por agente Explore com arquivo e linha.
 - **Venda no "Retirado":** pedido aceito e cancelado depois do preparo não gera venda, o que está certo porque o app estorna, mas o estoque baixado é estornado pelo observer atual. Retirado por engano: desfazer com `cancelarEntregue` (Admin/Gerente) antes da venda, ou cancelar a venda (`CancelamentoVendaService`).
 - **Telefone mascarado:** o cliente avulso evita juntar pessoas diferentes; em troca, não há histórico por cliente para pedidos de app.
 - **`TotaisPedidoService` é central:** o guard por origem precisa de teste de regressão para os pedidos normais (Tarefa 5).
+
+## 8. Resultado da execução (12/12/2026)
+
+**Commits:** `3d7b205a` (dados, origem, mapa de status) · `e713c29d` (tradutor dos itens) · `7154288c` (criação do pedido + guard de combo/cupom) · `77a65244` (endpoints) · `5573ba01` (guardas D21/D28) · `598e4725` (status externo + venda no Retirado) · `2a831ab5` (forma fora do caixa) · `ef76fdeb` (painel) · `cc08e764` (alerta de aceite) · correções da revisão `1f416b57`, `78d97d68`, `7dab9787`, `6921b314`, `b27afc89`.
+
+**Desvios em relação ao plano:**
+- A observação do app vai para `pedido_observacao_pagamento` (não existe `pedido_observacao`); a comanda a imprime como "OBSERVAÇÃO:".
+- `valor_fatia` dos sabores é rateado pelo percentual (D18 à risca). O balcão rateia pelo preço de cada sabor; nenhum código lê esse campo hoje.
+- `calcularReceitaVendas` e `RelatorioFechamentoCaixaService::pagamentos()` **mantêm** a forma fora do caixa: a contabilização (D25) precisa da receita. Sai só do esperado da gaveta.
+- `TotaisPedidoService` (guard de combo e cupom) entrou na Tarefa 3, porque `gravar()` já recalcula.
+- O teste de "Recusar" fica no menu ⋮ do card (como o "Rejeitar" de hoje), não num botão solto.
+
+**Revisão (`laravel-reviewer`), 3 achados importantes corrigidos:**
+1. NFC-e só dependia da flag da forma. Agora `Venda::temPedidoDeAppParceiro()` barra o reenvio manual, o lote, o reemitir rejeitadas, a emissão automática e o próprio `NfeIoService::emitir`. O canal só aceita forma fora do caixa e sem NFC-e automática, e a correção de pagamento separa as formas.
+2. Falha da venda no "Retirado" avisa os gestores (uma vez por hora por pedido) e `integracao:finalizar-pedidos` roda a cada 5 min.
+3. PDV legado (`/ItemVenda/AddPedido` e afins) recusa pedido de app.
+
+Nits corrigidos: `validated()` no payload, 409 `pedido_indisponivel` para pedido excluído, texto do alerta por status, cancelamento pedido pelo app → `cancelado` (D27 ajustado), "Entrega pelo app" no card, comanda e cozinha, link de acompanhamento escondido. Não adotado: bloquear `cancelarEntregue` em pedido de app (é o jeito previsto de desfazer um "Retirado" por engano).
+
+**QA no navegador** (cópia do dev `testing_apps_qa`): criar forma do canal; 4 pedidos pela API (meio a meio com borda e desconto, preço divergente, pausado, soma errada → 422, reenvio → 200); aceitar com tempo → em preparo → pronto → retirado gerou a venda na forma do canal, sem NFC-e e sem pendência de nota; recusar com motivo; cancelamento pelo app em Novos (automático) e em preparo (409 + alerta vermelho no card). Sem erros no console.
