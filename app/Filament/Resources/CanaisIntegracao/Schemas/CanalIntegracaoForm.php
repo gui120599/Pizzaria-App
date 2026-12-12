@@ -10,6 +10,7 @@ use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Illuminate\Database\Eloquent\Builder;
 
@@ -105,8 +106,8 @@ class CanalIntegracaoForm
                         ->helperText('Para homologação com o parceiro.'),
                 ]),
 
-            Section::make('Webhook (Fase 3)')
-                ->description('Endereço para avisar o app sobre pedidos e loja. Ainda não é usado.')
+            Section::make('Webhook')
+                ->description('Endereço para avisar o app sobre pedidos, catálogo e loja. Use "Enviar evento de teste" para conferir.')
                 ->icon('heroicon-o-bell-alert')
                 ->columns(2)
                 ->columnSpanFull()
@@ -116,7 +117,9 @@ class CanalIntegracaoForm
                     TextInput::make('webhook_url')
                         ->label('URL do webhook')
                         ->url()
-                        ->maxLength(255),
+                        ->maxLength(255)
+                        ->rule(fn (Get $get): Closure => self::regraWebhookHttps((bool) $get('modo_teste')))
+                        ->helperText('Precisa ser https://. http:// só é aceito com o canal em modo teste.'),
 
                     TextInput::make('webhook_segredo')
                         ->label('Segredo do webhook')
@@ -127,6 +130,23 @@ class CanalIntegracaoForm
                         ->helperText('Em branco mantém o segredo atual.'),
                 ]),
         ]);
+    }
+
+    /**
+     * D43: a URL do webhook precisa ser `https://`, exceto com o canal em
+     * modo teste (a homologação pode usar `http`).
+     */
+    public static function regraWebhookHttps(bool $modoTeste): Closure
+    {
+        return function (string $attribute, mixed $value, Closure $fail) use ($modoTeste): void {
+            if (blank($value) || $modoTeste) {
+                return;
+            }
+
+            if (! str_starts_with(mb_strtolower((string) $value), 'https://')) {
+                $fail('A URL do webhook precisa começar com https://. http:// só é aceito com o canal em modo teste.');
+            }
+        };
     }
 
     /**

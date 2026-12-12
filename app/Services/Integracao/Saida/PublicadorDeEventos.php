@@ -20,8 +20,8 @@ use Illuminate\Support\Str;
 class PublicadorDeEventos
 {
     /**
-     * Corpo da D33 (`evento`, `id_evento`, `ocorrido_em`, `dados`). O
-     * `id_evento` nasce aqui e o reenvio manda o mesmo corpo.
+     * Grava o aviso com o corpo da D33 (`evento`, `id_evento`, `ocorrido_em`,
+     * `dados`) e agenda a primeira tentativa de envio para depois do commit.
      *
      * Sem `webhook_url` ou com o canal inativo não grava nada e devolve null
      * (D37). Para `catalogo.atualizado`, uma pendente do mesmo canal recebe o
@@ -37,12 +37,7 @@ class PublicadorDeEventos
             return null;
         }
 
-        $payload = [
-            'evento' => $evento->value,
-            'id_evento' => (string) Str::uuid(),
-            'ocorrido_em' => now()->toIso8601String(),
-            'dados' => $dados,
-        ];
+        $payload = $this->corpo($evento, $dados);
 
         $mensagem = DB::transaction(function () use ($canal, $evento, $payload, $pedidoId): IntegracaoMensagem {
             $pendente = $evento === EventoIntegracaoEnum::CATALOGO_ATUALIZADO
@@ -55,22 +50,57 @@ class PublicadorDeEventos
                 return $pendente;
             }
 
-            return IntegracaoMensagem::create([
-                'canal_id' => $canal->id,
-                'pedido_id' => $pedidoId,
-                'direcao' => DirecaoMensagemEnum::SAIDA,
-                'tipo' => $evento->value,
-                'payload' => $payload,
-                'status' => StatusMensagemEnum::PENDENTE,
-                'tentativas' => 0,
-                'proxima_tentativa_em' => null,
-            ]);
+            return $this->criar($canal, $evento, $payload, $pedidoId);
         });
 
         $mensagemId = $mensagem->id;
         DB::afterCommit(fn () => EnviarMensagemIntegracaoJob::dispatchAfterResponse($mensagemId));
 
         return $mensagem;
+    }
+
+    /**
+     * Grava a mensagem de saída pendente com o corpo da D33, sem a regra da
+     * D37 (canal inativo ou sem URL), sem substituir pendente e sem agendar o
+     * envio: quem chama envia na hora. Usado pelo evento de teste do canal
+     * (D42), que roda também com o canal inativo, em homologação.
+     *
+     * @param  array<string, mixed>  $dados
+     */
+    public function gravar(CanalIntegracao $canal, EventoIntegracaoEnum $evento, array $dados, ?int $pedidoId = null): IntegracaoMensagem
+    {
+        return $this->criar($canal, $evento, $this->corpo($evento, $dados), $pedidoId);
+    }
+
+    /**
+     * Corpo da D33. O `id_evento` nasce aqui e o reenvio manda o mesmo.
+     *
+     * @param  array<string, mixed>  $dados
+     * @return array{evento: string, id_evento: string, ocorrido_em: string, dados: array<string, mixed>}
+     */
+    private function corpo(EventoIntegracaoEnum $evento, array $dados): array
+    {
+        return [
+            'evento' => $evento->value,
+            'id_evento' => (string) Str::uuid(),
+            'ocorrido_em' => now()->toIso8601String(),
+            'dados' => $dados,
+        ];
+    }
+
+    /** @param  array<string, mixed>  $payload */
+    private function criar(CanalIntegracao $canal, EventoIntegracaoEnum $evento, array $payload, ?int $pedidoId): IntegracaoMensagem
+    {
+        return IntegracaoMensagem::create([
+            'canal_id' => $canal->id,
+            'pedido_id' => $pedidoId,
+            'direcao' => DirecaoMensagemEnum::SAIDA,
+            'tipo' => $evento->value,
+            'payload' => $payload,
+            'status' => StatusMensagemEnum::PENDENTE,
+            'tentativas' => 0,
+            'proxima_tentativa_em' => null,
+        ]);
     }
 
     private function catalogoPendente(CanalIntegracao $canal): ?IntegracaoMensagem

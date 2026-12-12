@@ -330,4 +330,20 @@ class EnviadorDeWebhookTest extends TestCase
         $this->assertNull($mensagem->proxima_tentativa_em);
         Notification::assertNothingSent();
     }
+
+    public function test_enviar_agora_com_canal_inativo_so_envia_quando_pedido_para_ignorar(): void
+    {
+        Http::fake([self::URL => Http::response('', 200)]);
+        $canal = $this->canal(['ativo' => false]);
+        $recusada = $this->pendente($canal, EventoIntegracaoEnum::TESTE_PING);
+        $enviada = $this->pendente($canal, EventoIntegracaoEnum::TESTE_PING);
+
+        $this->assertSame(ResultadoEnvio::FALHOU, $this->enviador()->enviarAgora($recusada)->situacao);
+        $this->assertTrue($this->enviador()->enviarAgora($enviada, ignorarCanalInativo: true)->foiEnviado());
+
+        $this->assertSame(StatusMensagemEnum::FALHOU, $recusada->refresh()->status);
+        $this->assertSame(0, $recusada->tentativas);
+        $this->assertSame(StatusMensagemEnum::ENVIADO, $enviada->refresh()->status);
+        Http::assertSentCount(1);
+    }
 }

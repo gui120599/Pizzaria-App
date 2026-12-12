@@ -24,4 +24,14 @@ enum StatusMensagemEnum: string
             self::REJEITADO => 'Rejeitado',
         };
     }
+
+    /** Cor do badge na tela de mensagens (D40). */
+    public function cor(): string
+    {
+        return match ($this) {
+            self::ENVIADO, self::RECEBIDO => 'success',
+            self::PENDENTE => 'warning',
+            self::FALHOU, self::REJEITADO => 'danger',
+        };
+    }
 }

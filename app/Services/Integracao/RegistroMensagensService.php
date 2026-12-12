@@ -7,6 +7,8 @@ use App\Enums\StatusMensagemEnum;
 use App\Models\CanalIntegracao;
 use App\Models\IntegracaoMensagem;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Route as RouteDefinition;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -45,6 +47,28 @@ class RegistroMensagensService
             'http_status' => $httpStatus,
             'ip' => $request->ip(),
         ]);
+    }
+
+    /**
+     * Valores possíveis do `tipo` das mensagens de entrada: os nomes das rotas
+     * da API de parceiros sem o prefixo, mais `autenticacao.falhou`. Lidos das
+     * rotas registradas (filtro da tela de mensagens), sem consultar a tabela.
+     *
+     * @return list<string>
+     */
+    public static function tiposDeEntrada(): array
+    {
+        $tipos = collect(Route::getRoutes()->getRoutes())
+            ->map(fn (RouteDefinition $rota): ?string => $rota->getName())
+            ->filter(fn (?string $nome): bool => $nome !== null && str_starts_with($nome, self::PREFIXO_ROTA))
+            ->map(fn (string $nome): string => Str::after($nome, self::PREFIXO_ROTA))
+            ->push('autenticacao.falhou')
+            ->unique()
+            ->sort()
+            ->values()
+            ->all();
+
+        return $tipos;
     }
 
     /** Nome da rota sem o prefixo (ex.: `loja`); `autenticacao.falhou` quando não houve canal. */

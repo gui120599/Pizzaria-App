@@ -64,10 +64,14 @@ class EnviadorDeWebhook
      * Uma tentativa só, sem reagendar e sem avisar os gestores: se falhar, a
      * mensagem vira `falhou` na hora. Para o evento de teste do canal (D42),
      * que mostra o resultado na tela.
+     *
+     * `ignorarCanalInativo`: envia mesmo com o canal desativado. O evento de
+     * teste usa porque a homologação acontece antes de ativar o canal. Canal
+     * excluído ou sem URL continua recusado.
      */
-    public function enviarAgora(IntegracaoMensagem $mensagem): ResultadoEnvio
+    public function enviarAgora(IntegracaoMensagem $mensagem, bool $ignorarCanalInativo = false): ResultadoEnvio
     {
-        return $this->tentar($mensagem, tentativaUnica: true);
+        return $this->tentar($mensagem, tentativaUnica: true, ignorarCanalInativo: $ignorarCanalInativo);
     }
 
     /**
@@ -96,7 +100,7 @@ class EnviadorDeWebhook
         return $this->enviar($mensagem->refresh());
     }
 
-    private function tentar(IntegracaoMensagem $mensagem, bool $tentativaUnica): ResultadoEnvio
+    private function tentar(IntegracaoMensagem $mensagem, bool $tentativaUnica, bool $ignorarCanalInativo = false): ResultadoEnvio
     {
         if ($mensagem->direcao !== DirecaoMensagemEnum::SAIDA) {
             return ResultadoEnvio::pulado('Só mensagens de saída são enviadas.');
@@ -109,7 +113,7 @@ class EnviadorDeWebhook
         $mensagem->refresh();
         $canal = CanalIntegracao::withTrashed()->find($mensagem->canal_id);
 
-        if ($canal === null || $canal->trashed() || ! $canal->ativo || blank($canal->webhook_url)) {
+        if ($canal === null || $canal->trashed() || (! $canal->ativo && ! $ignorarCanalInativo) || blank($canal->webhook_url)) {
             $motivo = 'Canal inativo, excluído ou sem URL do webhook.';
 
             if ($tentativaUnica) {

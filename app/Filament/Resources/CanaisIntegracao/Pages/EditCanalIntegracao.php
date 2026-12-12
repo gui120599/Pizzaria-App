@@ -4,6 +4,7 @@ namespace App\Filament\Resources\CanaisIntegracao\Pages;
 
 use App\Filament\Resources\CanaisIntegracao\CanalIntegracaoResource;
 use App\Filament\Resources\CanaisIntegracao\Support\CriarFormaDoCanalAction;
+use App\Filament\Resources\CanaisIntegracao\Support\EnviarEventoTesteAction;
 use App\Filament\Resources\CanaisIntegracao\Support\GerarTokenCanalAction;
 use App\Filament\Resources\CanaisIntegracao\Support\PausarAppsAction;
 use App\Filament\Resources\CanaisIntegracao\Support\RetomarAppsAction;
@@ -28,6 +29,7 @@ class EditCanalIntegracao extends EditRecord
             CriarFormaDoCanalAction::make(),
             PausarAppsAction::doCanal(),
             RetomarAppsAction::doCanal(),
+            EnviarEventoTesteAction::make(),
             DeleteAction::make(),
             RestoreAction::make(),
             ForceDeleteAction::make(),
