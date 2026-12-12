@@ -2,15 +2,18 @@
 
 namespace Tests\Feature;
 
+use App\Enums\PedidoOrigemEnum;
 use App\Enums\ProdutoTipoEnum;
 use App\Enums\StatusPedidoEnum;
 use App\Filament\Pages\PainelPedidos;
 use App\Models\AdicionaisItemPedido;
 use App\Models\Adicional;
+use App\Models\CanalIntegracao;
 use App\Models\Categoria;
 use App\Models\ItensPedido;
 use App\Models\OpcoesEntregas;
 use App\Models\Pedido;
+use App\Models\PedidoExterno;
 use App\Models\Produto;
 use App\Models\User;
 use Database\Seeders\PermissionSeeder;
@@ -40,6 +43,8 @@ class PainelPedidosQueryCountTest extends TestCase
 
     private OpcoesEntregas $entrega;
 
+    private CanalIntegracao $canal;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -62,6 +67,8 @@ class PainelPedidosQueryCountTest extends TestCase
             'opcaoentrega_requer_endereco' => true,
         ]);
 
+        $this->canal = CanalIntegracao::factory()->emTeste()->create(['nome' => 'AppX']);
+
         $user = User::factory()->create(['name_first' => 'Gerente']);
         $user->assignRole('Gerente');
         $user->givePermissionTo(Permission::firstOrCreate(['name' => 'view_any:pedido', 'guard_name' => 'web']));
@@ -76,17 +83,30 @@ class PainelPedidosQueryCountTest extends TestCase
         parent::tearDown();
     }
 
-    /** Pedido completo: com entrega, itens, adicionais e observação. */
+    /**
+     * Pedido completo: com entrega, itens, adicionais e observação. Cada
+     * terceiro é de app de delivery, com canal e alertas no card.
+     */
     private function criarPedidos(int $quantidade): void
     {
         foreach (range(1, $quantidade) as $i) {
+            $deApp = $i % 3 === 0;
+
             $pedido = Pedido::create([
                 'pedido_status' => StatusPedidoEnum::PREPARANDO->value,
                 'pedido_opcaoentrega_id' => $this->entrega->id,
                 'pedido_endereco_entrega' => "Rua {$i}, 100",
                 'pedido_datahora_abertura' => Carbon::now(),
                 'pedido_datahora_preparo' => Carbon::now(),
+                'pedido_origem' => $deApp ? PedidoOrigemEnum::APP_PARCEIRO : PedidoOrigemEnum::CARDAPIO,
             ]);
+
+            if ($deApp) {
+                PedidoExterno::factory()->doCanal($this->canal)->doPedido($pedido)->create([
+                    'tempo_estimado_minutos' => 40,
+                    'alertas' => [['tipo' => 'produto_pausado', 'mensagem' => 'Calabresa está pausado no cardápio.', 'item' => 0]],
+                ]);
+            }
 
             $item = ItensPedido::create([
                 'item_pedido_pedido_id' => $pedido->id,
@@ -165,5 +185,20 @@ class PainelPedidosQueryCountTest extends TestCase
 
         $this->assertSame('Delivery', $pedido->opcaoEntrega->opcaoentrega_nome);
         $this->assertTrue($pedido->exigeEntrega());
+    }
+
+    public function test_eager_load_traz_o_canal_do_pedido_de_app(): void
+    {
+        $this->criarPedidos(3);
+
+        $deApp = Livewire::test(PainelPedidos::class)
+            ->get('colunas')['PREPARANDO']
+            ->first(fn (Pedido $pedido): bool => $pedido->ehDeAppParceiro());
+
+        $this->assertTrue($deApp->relationLoaded('pedidoExterno'));
+        $this->assertNotNull($deApp->pedidoExterno, 'Os dados do app não foram carregados (FK faltando no select?).');
+        $this->assertTrue($deApp->pedidoExterno->relationLoaded('canal'));
+        $this->assertSame('AppX', $deApp->pedidoExterno->canal->nome);
+        $this->assertTrue($deApp->pedidoExterno->canal->modo_teste);
     }
 }

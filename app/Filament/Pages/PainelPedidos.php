@@ -206,6 +206,12 @@ class PainelPedidos extends Page implements HasActions
         ));
     }
 
+    /** INICIADO → ABERTO do pedido de app de delivery, com o tempo estimado. */
+    public function aceitarDoAppAction(): Action
+    {
+        return PedidoStatusActions::aceitarDoApp();
+    }
+
     public function avancarAction(): Action
     {
         return PedidoStatusActions::avancar();
@@ -289,9 +295,14 @@ class PainelPedidos extends Page implements HasActions
      */
     public function atualizar(): void
     {
+        $appAguardandoAceite = $this->haPedidoDeAppAguardandoAceite();
         $nova = $this->assinaturaAtual();
 
         if ($nova === $this->assinatura) {
+            if ($appAguardandoAceite) {
+                $this->dispatch('novo-pedido');
+            }
+
             $this->skipRender();
 
             return;
@@ -302,13 +313,24 @@ class PainelPedidos extends Page implements HasActions
 
         $entrada = $this->contarEntrada();
 
-        if ($entrada > $this->contagemEntrada && $this->contagemEntrada > 0) {
+        if ($appAguardandoAceite || ($entrada > $this->contagemEntrada && $this->contagemEntrada > 0)) {
             $this->dispatch('novo-pedido');
         }
 
         $this->contagemEntrada = $entrada;
 
         $this->despacharRodadasMesaParaImpressao();
+    }
+
+    /**
+     * Beep repetido (D29): enquanto houver pedido de app em INICIADO além do
+     * minutos_alerta_aceite do canal, o painel toca a cada poll, mesmo sem
+     * mudança no board. Cobre a falta do cron do integracao:alertar-aceite.
+     * O som continua respeitando o liga/desliga do aparelho (alertar() na view).
+     */
+    private function haPedidoDeAppAguardandoAceite(): bool
+    {
+        return Pedido::query()->appAguardandoAceiteAtrasado()->exists();
     }
 
     /**
@@ -379,10 +401,10 @@ class PainelPedidos extends Page implements HasActions
     }
 
     /**
-     * Fila de entrada: pedidos ABERTO mais os INICIADO do cardápio (aguardando
-     * confirmação). Rascunho de outras origens — rodada do garçom ainda não
-     * enviada, AtenderPedido/PDV — não entra, senão o alerta tocaria quando o
-     * garçom abre a mesa e não quando a rodada chega.
+     * Fila de entrada: pedidos ABERTO mais os INICIADO do cardápio e dos apps
+     * de delivery (aguardando confirmação). Rascunho de outras origens —
+     * rodada do garçom ainda não enviada, AtenderPedido/PDV — não entra, senão
+     * o alerta tocaria quando o garçom abre a mesa e não quando a rodada chega.
      */
     private function contarEntrada(): int
     {
@@ -391,7 +413,7 @@ class PainelPedidos extends Page implements HasActions
                 ->where('pedido_status', StatusPedidoEnum::ABERTO->value)
                 ->orWhere(fn (Builder $qq) => $qq
                     ->where('pedido_status', StatusPedidoEnum::INICIADO->value)
-                    ->where('pedido_origem', PedidoOrigemEnum::CARDAPIO->value)))
+                    ->whereIn('pedido_origem', PedidoOrigemEnum::aguardamConfirmacao())))
             ->count();
     }
 
@@ -431,7 +453,7 @@ class PainelPedidos extends Page implements HasActions
             // AtenderPedido/PDV — nunca deve aparecer na fila da cozinha.
             ->where(fn (Builder $q) => $q
                 ->where('pedido_status', '!=', StatusPedidoEnum::INICIADO->value)
-                ->orWhere('pedido_origem', PedidoOrigemEnum::CARDAPIO->value))
+                ->orWhereIn('pedido_origem', PedidoOrigemEnum::aguardamConfirmacao()))
             ->when(
                 $this->periodoDe || $this->periodoAte,
                 fn (Builder $q) => $this->aplicarPeriodo($q),
@@ -616,7 +638,7 @@ class PainelPedidos extends Page implements HasActions
     public function acaoPrimaria(Pedido $pedido): ?string
     {
         return match ($pedido->status()) {
-            StatusPedidoEnum::INICIADO => 'confirmar',
+            StatusPedidoEnum::INICIADO => $pedido->ehDeAppParceiro() ? 'aceitarDoApp' : 'confirmar',
             StatusPedidoEnum::ABERTO => 'aceitar',
             StatusPedidoEnum::PREPARANDO, StatusPedidoEnum::EM_TRANSPORTE => 'avancar',
             StatusPedidoEnum::PRONTO => $pedido->usaEstagioTransporte() ? 'despachar' : 'avancar',
@@ -624,13 +646,19 @@ class PainelPedidos extends Page implements HasActions
         };
     }
 
+    /**
+     * Pedido de app (D22) usa o vocabulário do app: "Aceitar" no INICIADO e
+     * "Retirado" no PRONTO (o entregador do app busca no balcão; sem opção de
+     * entrega, o avancar() leva direto a ENTREGUE e a venda nasce no observer).
+     */
     public function rotuloPrimario(Pedido $pedido): string
     {
         return match ($pedido->status()) {
-            StatusPedidoEnum::INICIADO => 'Confirmar',
+            StatusPedidoEnum::INICIADO => $pedido->ehDeAppParceiro() ? 'Aceitar' : 'Confirmar',
             StatusPedidoEnum::ABERTO => 'Iniciar preparo',
             StatusPedidoEnum::PREPARANDO => 'Marcar pronto',
             StatusPedidoEnum::PRONTO => match (true) {
+                $pedido->ehDeAppParceiro() => 'Retirado',
                 $pedido->usaEstagioTransporte() && $this->atribuiEntregador() => 'Despachar',
                 $pedido->usaEstagioTransporte() => 'Saída para entrega',
                 default => 'Finalizar',
@@ -638,6 +666,15 @@ class PainelPedidos extends Page implements HasActions
             StatusPedidoEnum::EM_TRANSPORTE => 'Confirmar entrega',
             default => 'Ver detalhes',
         };
+    }
+
+    /** Ícone do botão principal: "Aceitar" e "Retirado" do app encerram uma etapa com o app. */
+    public function iconePrimario(Pedido $pedido): string
+    {
+        $encerraEtapaDoApp = $pedido->ehDeAppParceiro()
+            && in_array($pedido->status(), [StatusPedidoEnum::INICIADO, StatusPedidoEnum::PRONTO], true);
+
+        return $encerraEtapaDoApp ? 'heroicon-m-check' : 'heroicon-m-arrow-right';
     }
 
     public function urgenciaDe(Pedido $pedido): UrgenciaPedidoEnum
@@ -757,6 +794,11 @@ class PainelPedidos extends Page implements HasActions
                 'sessaoMesa.mesa:id,mesa_nome',
                 'entregador:id,name_first',
                 'cliente:id,cliente_nome,cliente_celular',
+                // Etiqueta do app, "Pago no app", TESTE, alertas e tempo
+                // estimado do card. Pedido fora de app não tem linha: a query
+                // roda uma vez por render, com resultado vazio.
+                'pedidoExterno:id,pedido_id,canal_id,tempo_estimado_minutos,valor_pago_online,metodo_pagamento,alertas',
+                'pedidoExterno.canal' => fn ($q) => $q->withTrashed()->select(['id', 'nome', 'modo_teste']),
                 // O filtro de itens vai para a query. A tela legada trazia os
                 // itens cancelados pela rede e filtrava em JavaScript, a cada
                 // ciclo de poll.
@@ -771,6 +813,7 @@ class PainelPedidos extends Page implements HasActions
                         'item_pedido_valor',
                         'item_pedido_observacao',
                         'item_pedido_sabores',
+                        'item_pedido_respostas',
                         'item_pedido_producao_status',
                     ])
                     ->with([

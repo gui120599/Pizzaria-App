@@ -23,6 +23,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\URL;
@@ -335,6 +336,31 @@ class Pedido extends Model
     public function scopeExcetoAppParceiro(Builder $query): Builder
     {
         return $query->where($query->qualifyColumn('pedido_origem'), '!=', PedidoOrigemEnum::APP_PARCEIRO->value);
+    }
+
+    /**
+     * Pedido de app de delivery ainda em INICIADO há mais de
+     * `minutos_alerta_aceite` do canal (D29). O tempo conta do `created_at`,
+     * que é a entrada do pedido no ERP: é a mesma referência do relógio de
+     * INICIADO no card (UrgenciaPedidoEnum::minutosNoStatus). Usado pelo beep
+     * repetido do Painel de Pedidos e pelo comando integracao:alertar-aceite.
+     *
+     * @return Builder<self>
+     */
+    public function scopeAppAguardandoAceiteAtrasado(Builder $query, ?CarbonInterface $agora = null): Builder
+    {
+        $criadoEm = $query->qualifyColumn('created_at');
+        $id = $query->qualifyColumn('id');
+        $referencia = ($agora ?? Carbon::now())->toDateTimeString();
+
+        return $query
+            ->where($query->qualifyColumn('pedido_origem'), PedidoOrigemEnum::APP_PARCEIRO->value)
+            ->where($query->qualifyColumn('pedido_status'), StatusPedidoEnum::INICIADO->value)
+            ->whereExists(fn (QueryBuilder $sub) => $sub->selectRaw('1')
+                ->from('pedidos_externos')
+                ->join('canais_integracao', 'canais_integracao.id', '=', 'pedidos_externos.canal_id')
+                ->whereColumn('pedidos_externos.pedido_id', $id)
+                ->whereRaw("{$criadoEm} < DATE_SUB(?, INTERVAL canais_integracao.minutos_alerta_aceite MINUTE)", [$referencia]));
     }
 
     /**
