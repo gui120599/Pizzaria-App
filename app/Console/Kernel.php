@@ -188,6 +188,16 @@ class Kernel extends ConsoleKernel
             ->withoutOverlapping()
             ->onOneServer();
 
+        // Integração apps: envia os avisos (webhooks) pendentes e as
+        // retentativas (+1, +5, +15, +60 min). Sem este cron só sai a primeira
+        // tentativa, logo depois da resposta. Lote de 30 e parada em 40 s; o
+        // lock do withoutOverlapping expira em 5 min se o processo morrer.
+        $schedule->command('integracao:enviar-mensagens')
+            ->everyMinute()
+            ->withoutOverlapping(5)
+            ->onOneServer()
+            ->runInBackground();
+
         // Push do salão (PIZZARIA_PUSH_ATIVO): repete avisos pendentes, reenvia
         // falhas transitórias e limpa o histórico. Sem este cron o primeiro
         // aviso funciona, mas não há repetição nem reenvio.

@@ -61,11 +61,12 @@ class RegistroMensagensService
 
     /**
      * Corpo decodificado do JSON; texto que não é JSON fica em `bruto`. Acima
-     * de LIMITE_BYTES guarda só o marcador com o tamanho.
+     * de LIMITE_BYTES guarda só o marcador com o tamanho. Também usado pelo
+     * EnviadorDeWebhook para gravar a resposta do app (D33).
      *
      * @return array<array-key, mixed>|null
      */
-    private function corpo(string $conteudo): ?array
+    public function corpo(string $conteudo): ?array
     {
         if ($conteudo === '') {
             return null;
