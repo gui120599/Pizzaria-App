@@ -1,0 +1,1668 @@
+openapi: 3.1.0
+
+info:
+  title: API de Parceiros — PizzariaAPP
+  version: 1.0.0
+  description: |
+    API para apps de delivery que vendem os produtos da loja. O app consulta a
+    situação da loja e o catálogo, envia os pedidos já pagos e acompanha cada
+    pedido pela consulta ou pelos avisos (webhooks) que o ERP envia.
+
+    ## Visão geral
+
+    | Passo | Chamada | Para quê |
+    |---|---|---|
+    | 1 | `GET /loja` | Saber se a loja recebe pedidos agora e o tempo estimado de preparo. |
+    | 2 | `GET /catalogo` | Baixar categorias, produtos, grupos de opções e preços do canal. |
+    | 3 | `GET /catalogo/versao` | Polling barato para saber quando baixar o catálogo de novo. |
+    | 4 | `POST /pedidos` | Enviar um pedido pago. Idempotente por `id_externo`. |
+    | 5 | `GET /pedidos/{id_externo}` | Consultar a situação de um pedido. |
+    | 6 | `POST /pedidos/{id_externo}/cancelamento` | Pedir o cancelamento (por exemplo, o cliente desistiu). |
+
+    Todas as rotas usam JSON (`Content-Type: application/json`) e respondem
+    JSON em UTF-8. Datas e horas seguem a ISO-8601 com o fuso da loja (por
+    exemplo `2026-12-11T20:00:00-03:00`). Valores em dinheiro são números em
+    reais, com até 2 casas decimais.
+
+    ## Autenticação
+
+    Cada app tem um **canal de integração** no ERP, com um token próprio. O
+    token é mostrado uma única vez, quando a loja o gera, e pode ser trocado a
+    qualquer momento (o anterior deixa de valer na hora). Envie em toda
+    requisição:
+
+    ```
+    Authorization: Bearer <token-do-canal>
+    ```
+
+    Token ausente, inválido ou de canal desativado recebe `401` com
+    `{"erro": "token_invalido"}` e o cabeçalho `WWW-Authenticate: Bearer`.
+
+    ## HTTPS
+
+    Use sempre `https://`. O endereço base é
+    `https://<domínio-da-loja>/api/parceiros/v1`; a loja informa o domínio
+    junto com o token.
+
+    ## Limite de requisições
+
+    **120 requisições por minuto por canal** (contadas pelo token, não pelo
+    IP). Passando disso, a resposta é `429` com
+    `{"erro": "limite_excedido"}` e o cabeçalho `Retry-After` (segundos até
+    liberar). As respostas trazem `X-RateLimit-Limit` e
+    `X-RateLimit-Remaining`.
+
+    ## Erros
+
+    Todo erro da API vem no mesmo formato: `erro` (código estável, para o
+    programa) e `mensagem` (texto em português, para pessoas). O `422` traz
+    também `erros`, com as mensagens agrupadas pelo caminho do campo no corpo
+    enviado (por exemplo `itens.0.opcoes.1.opcao_id`).
+
+    | HTTP | `erro` | Quando |
+    |---|---|---|
+    | 401 | `token_invalido` | Token ausente, inválido ou de canal desativado. |
+    | 404 | `nao_encontrado` | Pedido que não é deste canal, ou rota inexistente. |
+    | 405 | `metodo_nao_permitido` | Método HTTP errado para a rota. |
+    | 409 | `loja_fechada` | Pedido novo com a loja fechada ou pausada. |
+    | 409 | `cancelamento_nao_permitido` | Cancelamento pedido com o pedido já em preparo ou depois. |
+    | 409 | `pedido_indisponivel` | O pedido foi excluído no ERP. |
+    | 422 | `pedido_invalido` | Corpo do pedido fora do formato ou recusado pelo cadastro. |
+    | 429 | `limite_excedido` | Mais de 120 requisições por minuto no canal. |
+
+    Em erro `5xx` ou falha de rede, reenvie a mesma requisição. O
+    `POST /pedidos` é idempotente pelo `id_externo`: reenviar nunca cria um
+    segundo pedido.
+
+    ## Regras do catálogo
+
+    - **Os IDs são do ERP.** O app importa o catálogo e usa os mesmos IDs no
+      pedido: `produto_id` é o `id` do produto, e `opcao_id` é o `id` da opção
+      (`sabor:346`, `pergunta_opcao:21`, `adicional:3`). Não há tabela de-para
+      do nosso lado.
+    - Só aparecem os produtos **habilitados para o canal**. O `preco` é o
+      **preço do canal**, que pode ser diferente do preço do balcão. Promoções
+      da loja não entram no catálogo.
+    - `disponivel: false` é produto pausado (falta de estoque, por exemplo):
+      ele continua no catálogo, mas não deve ser vendido.
+    - O catálogo é montado e guardado em cache por **60 segundos** por canal.
+      Uma mudança feita na loja pode levar até 1 minuto para aparecer.
+    - A `versao` é um hash do conteúdo: só muda quando o catálogo muda. Para
+      saber se precisa baixar de novo, consulte `GET /catalogo/versao` (leve)
+      ou espere o evento `catalogo.atualizado`, e só então baixe o
+      `GET /catalogo`.
+    - **Pizza de vários sabores:** cada tamanho e sabor é um produto ("Pizza
+      Grande Calabresa"). O primeiro sabor é o próprio produto do item; os
+      demais vêm do grupo `sabores`, cujas opções são os outros produtos da
+      mesma categoria. `quantidades_permitidas` diz quantos sabores **além do
+      produto** são aceitos (`[1]` = meio a meio; `[1, 2]` = meio a meio ou 3
+      sabores). O preço da pizza segue o `tipo_preco` do grupo: `media` (média
+      dos preços do canal do produto e dos sabores, centavo a centavo) ou
+      `maior` (o maior deles).
+    - **Bordas e outras perguntas** (`pergunta:{id}`) respeitam `minimo` e
+      `maximo`; `minimo: 1` é resposta obrigatória.
+    - **Adicionais** (`adicionais`): cada um no máximo uma vez por item. Na
+      pizza de vários sabores, o adicional precisa valer para todos os sabores
+      escolhidos.
+
+    ## Regras do pedido
+
+    - Só pedidos **pagos online** (`pagamento.pago_online = true`).
+    - `id_externo` é único por canal. Reenviar o mesmo `id_externo` responde
+      `200` com o pedido que já existe, **sem comparar o corpo** e mesmo com a
+      loja fechada.
+    - Contas conferidas, com tolerância de R$ 0,01:
+      - subtotal do item = `quantidade × (preco_unitario + soma do preco das
+        opções de pergunta e de adicional)`. O `preco` das opções de sabor é
+        só informativo: o preço da pizza já está no `preco_unitario`;
+      - `valores.subtotal` = soma dos subtotais dos itens;
+      - `valores.total` = `subtotal − desconto + taxa_entrega`;
+      - `pagamento.valor` = `valores.total`.
+    - Cada opção vai com `quantidade: 1`. Repetir uma opção no item é erro.
+    - **Preço diferente do catálogo não recusa o pedido.** O cliente já pagou:
+      o pedido entra com o valor enviado e com o alerta `divergencia_preco`.
+      Produto pausado também entra, com o alerta `produto_pausado`, e a loja
+      decide no aceite.
+    - A validação acontece em duas etapas. Primeiro o formato (campos
+      obrigatórios e tipos); se houver erro aí, só esses erros voltam. Depois,
+      as regras do cadastro (produtos, opções e contas), com todos os erros do
+      pedido de uma vez.
+
+    ## Ciclo de vida do pedido
+
+    ```
+    aguardando_aceite ──aceitar──► aceito ──► em_preparo ──► pronto ──► retirado ──► concluido
+            │                        │            │
+            └──recusar──► recusado   └────────────┴──cancelar (loja)──► cancelado
+    ```
+
+    | `status` | Significado | Evento |
+    |---|---|---|
+    | `aguardando_aceite` | Recebido, esperando a loja aceitar. | — (é o próprio envio) |
+    | `aceito` | A loja aceitou. Traz `tempo_estimado_minutos`. | `pedido.aceito` |
+    | `em_preparo` | Entrou em produção. | `pedido.em_preparo` |
+    | `pronto` | Pronto para o entregador do app retirar. | `pedido.pronto` |
+    | `retirado` | O entregador retirou. | `pedido.retirado` |
+    | `concluido` | Fechado no caixa da loja (interno). | — |
+    | `recusado` | A loja recusou antes de aceitar. Traz `motivo`. | `pedido.recusado` |
+    | `cancelado` | Cancelado pela loja depois do aceite, ou a pedido do app. Traz `motivo`. | `pedido.cancelado` |
+
+    **Cancelamento pedido pelo app:** é atendido na hora enquanto o pedido
+    está em `aguardando_aceite` ou `aceito` (resposta `200`, status
+    `cancelado`). De `em_preparo` em diante a resposta é `409
+    cancelamento_nao_permitido`, e a loja recebe um alerta para decidir. Se ela
+    cancelar depois, o app recebe `pedido.cancelado`.
+
+    ## Webhooks (avisos do ERP para o app)
+
+    O app pode cadastrar na loja uma URL de webhook e um segredo. O ERP faz
+    `POST` nessa URL a cada fato, com o corpo
+    `{ evento, id_evento, ocorrido_em, dados }` (veja a seção *Webhooks*). O
+    webhook é recomendado, mas não obrigatório: sem ele, tudo dá para
+    acompanhar por `GET /pedidos/{id_externo}` e `GET /catalogo/versao`.
+
+    Cabeçalhos enviados:
+
+    | Cabeçalho | Conteúdo |
+    |---|---|
+    | `Content-Type` | `application/json` |
+    | `X-Assinatura` | `sha256=<hex>`: HMAC-SHA256 dos bytes exatos do corpo, com o segredo do canal. |
+    | `X-Evento` | O mesmo valor de `evento` (por exemplo `pedido.aceito`). |
+    | `X-Id-Evento` | O mesmo valor de `id_evento` (UUID). |
+    | `X-Tentativa` | Número da tentativa de entrega deste envio, a partir de 1. |
+
+    ### Regras para receber
+
+    1. **Responda 2xx em até 8 segundos.** O ERP espera até 3 s para conectar
+       e 8 s no total. Grave o evento e processe depois; não faça o trabalho
+       pesado antes de responder. Redirecionamentos (3xx) não são seguidos e
+       contam como falha.
+    2. **Retentativas:** qualquer resposta fora de 2xx, ou sem resposta, gera
+       nova tentativa depois de 1, 5, 15 e 60 minutos (5 tentativas no total).
+       Depois disso o aviso fica como falha no ERP, e a loja pode reenviar à
+       mão.
+    3. **Deduplique por `id_evento`.** Retentativas e reenvios mandam o mesmo
+       corpo, com o mesmo `id_evento`. Um evento já processado deve ser
+       respondido com 2xx e ignorado.
+    4. **Ordem:** os eventos de um mesmo pedido saem em ordem (o próximo só
+       sai depois que o anterior foi entregue ou esgotou as tentativas). Mesmo
+       assim, um reenvio manual pode entregar um evento antigo depois de um
+       novo. Compare `dados.status_atualizado_em` (ou `ocorrido_em`) com o
+       que você já tem e descarte o que for mais velho. Na dúvida, consulte
+       `GET /pedidos/{id_externo}`, que sempre traz a situação atual.
+    5. **`pedido.cancelado` pode chegar depois de `pedido.retirado`**, quando
+       a loja cancela um pedido já retirado (por exemplo, devolvido pelo
+       entregador).
+    6. **O cancelamento pedido pelo próprio app não gera evento.** A resposta
+       `200` do `POST /pedidos/{id_externo}/cancelamento` já é a confirmação.
+    7. `catalogo.atualizado`, `loja.aberta` e `loja.fechada` não têm ordem:
+       vale o mais novo. Pode chegar só o último de várias mudanças seguidas.
+    8. **Valide a assinatura** antes de confiar no corpo, comparando em tempo
+       constante e sobre os **bytes brutos** do corpo (antes de qualquer parse
+       de JSON: reformatar o JSON muda a assinatura).
+
+    ### Validar a assinatura
+
+    PHP:
+
+    ```php
+    $corpo = file_get_contents('php://input');
+    $esperada = 'sha256=' . hash_hmac('sha256', $corpo, $segredo);
+    $recebida = $_SERVER['HTTP_X_ASSINATURA'] ?? '';
+
+    if (! hash_equals($esperada, $recebida)) {
+        http_response_code(401);
+        exit;
+    }
+
+    $evento = json_decode($corpo, true);
+    // grave $evento (dedupe por $evento['id_evento']) e responda logo
+    http_response_code(204);
+    ```
+
+    Node.js (Express):
+
+    ```js
+    const crypto = require('crypto');
+
+    app.post('/webhook', express.raw({ type: 'application/json' }), (req, res) => {
+      const esperada = Buffer.from(
+        'sha256=' + crypto.createHmac('sha256', SEGREDO).update(req.body).digest('hex'),
+      );
+      const recebida = Buffer.from(req.get('X-Assinatura') || '');
+
+      if (esperada.length !== recebida.length || !crypto.timingSafeEqual(esperada, recebida)) {
+        return res.sendStatus(401);
+      }
+
+      const evento = JSON.parse(req.body.toString('utf8'));
+      // grave o evento (dedupe por evento.id_evento) e responda logo
+      res.sendStatus(204);
+    });
+    ```
+
+    Python (Flask):
+
+    ```python
+    import hashlib, hmac
+
+    @app.post('/webhook')
+    def webhook():
+        corpo = request.get_data()  # bytes brutos
+        esperada = 'sha256=' + hmac.new(SEGREDO.encode(), corpo, hashlib.sha256).hexdigest()
+        recebida = request.headers.get('X-Assinatura', '')
+
+        if not hmac.compare_digest(esperada, recebida):
+            abort(401)
+
+        evento = json.loads(corpo)
+        # grave o evento (dedupe por evento['id_evento']) e responda logo
+        return '', 204
+    ```
+
+    ## Modo teste (homologação)
+
+    A homologação usa um canal próprio, em **modo teste**, com token
+    diferente do de produção. Nesse canal:
+
+    - os pedidos passam pelas mesmas validações, respostas e idempotência, mas
+      **não viram pedidos no ERP**: não vão para a cozinha, o estoque nem o
+      caixa. Por isso `pedido_id` vem `null` nas respostas e nos eventos;
+    - a loja fica **sempre aberta**, fora do horário de funcionamento. A
+      exceção é uma pausa feita pela loja, combinada com vocês, para testar o
+      `409 loja_fechada` e os eventos `loja.*`;
+    - um **simulador automático** avança cada pedido de teste em um status
+      por minuto: `aguardando_aceite → aceito` (tempo estimado 30 min)
+      `→ em_preparo → pronto → retirado → concluido`, com os mesmos eventos
+      `pedido.*` do pedido real. A loja também pode avançar à mão;
+    - para testar a recusa, escreva `#recusar` na `observacao` do pedido (ou
+      de um item): no primeiro passo ele é recusado com o motivo "Teste de
+      recusa";
+    - o webhook aceita `http://` (em produção, só `https://`);
+    - a loja pode enviar o evento `teste.ping` para conferir a URL e a
+      assinatura.
+
+    O token de produção é entregue depois do roteiro de homologação completo.
+
+servers:
+  - url: /api/parceiros/v1
+    description: Endereço relativo ao domínio da loja (https://<domínio-da-loja>/api/parceiros/v1).
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: Loja
+    description: Situação da loja para o canal.
+  - name: Catálogo
+    description: Cardápio do canal, com os preços do canal.
+  - name: Pedidos
+    description: Envio, consulta e cancelamento de pedidos.
+
+paths:
+  /loja:
+    get:
+      tags: [Loja]
+      operationId: consultarLoja
+      summary: Situação da loja
+      description: |
+        Se a loja recebe pedidos agora, o tempo estimado de preparo do canal e
+        os horários de funcionamento. A loja só está aberta para o canal se ele
+        estiver ativo, não estiver pausado pela loja e o horário permitir (em
+        modo teste, o horário não conta). O mesmo corpo vai nos eventos
+        `loja.aberta` e `loja.fechada`.
+      responses:
+        '200':
+          description: Situação da loja.
+          headers:
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Loja'
+              examples:
+                aberta:
+                  summary: Aberta
+                  value:
+                    aberta: true
+                    tempo_estimado_minutos: 40
+                    proxima_abertura: null
+                    fechada_ate: null
+                    horarios:
+                      - { dia_semana: 5, abre: '18:00', fecha: '23:30' }
+                      - { dia_semana: 6, abre: '18:00', fecha: '23:59' }
+                foraDoHorario:
+                  summary: Fechada (fora do horário)
+                  value:
+                    aberta: false
+                    tempo_estimado_minutos: 40
+                    proxima_abertura: hoje às 18:00
+                    fechada_ate: null
+                    horarios:
+                      - { dia_semana: 5, abre: '18:00', fecha: '23:30' }
+                      - { dia_semana: 6, abre: '18:00', fecha: '23:59' }
+                pausada:
+                  summary: Fechada (pausada pela loja)
+                  value:
+                    aberta: false
+                    tempo_estimado_minutos: 40
+                    proxima_abertura: hoje às 20:30
+                    fechada_ate: '2026-12-11T20:30:00-03:00'
+                    horarios:
+                      - { dia_semana: 5, abre: '18:00', fecha: '23:30' }
+                      - { dia_semana: 6, abre: '18:00', fecha: '23:59' }
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '429':
+          $ref: '#/components/responses/LimiteExcedido'
+
+  /catalogo:
+    get:
+      tags: [Catálogo]
+      operationId: consultarCatalogo
+      summary: Catálogo do canal
+      description: |
+        Categorias e produtos habilitados para o canal, com os grupos de opções
+        (sabores, perguntas como a borda, e adicionais) e os preços do canal.
+        Fica em cache por 60 segundos; use `GET /catalogo/versao` para saber
+        quando baixar de novo.
+      responses:
+        '200':
+          description: Catálogo completo.
+          headers:
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Catalogo'
+              example:
+                versao: dcd199deee118c6c3d322676b863b824bc8fc3d183a22b06c120f86578795aec
+                gerado_em: '2026-12-11T20:00:00-03:00'
+                categorias:
+                  - { id: 12, nome: Pizza Grande, ordem: 1, disponivel: true }
+                  - { id: 20, nome: Bebidas, ordem: 2, disponivel: true }
+                produtos:
+                  - id: 346
+                    categoria_id: 12
+                    nome: Calabresa
+                    descricao: Molho, mussarela e calabresa
+                    imagem_url: https://loja.exemplo.com.br/storage/produtos/calabresa.jpg
+                    preco: 64.9
+                    disponivel: true
+                    grupos_opcoes:
+                      - id: sabores
+                        nome: Sabores
+                        minimo: 0
+                        maximo: 1
+                        tipo_preco: media
+                        quantidades_permitidas: [1]
+                        opcoes:
+                          - { id: 'sabor:347', nome: Portuguesa, preco: 69.9, disponivel: true }
+                      - id: 'pergunta:7'
+                        nome: Escolha a borda
+                        minimo: 1
+                        maximo: 1
+                        tipo_preco: soma
+                        opcoes:
+                          - { id: 'pergunta_opcao:21', nome: Sem borda, preco: 0.0, disponivel: true }
+                          - { id: 'pergunta_opcao:22', nome: Catupiry, preco: 12.0, disponivel: true }
+                      - id: adicionais
+                        nome: Adicionais
+                        minimo: 0
+                        maximo: 1
+                        tipo_preco: soma
+                        opcoes:
+                          - { id: 'adicional:3', nome: Bacon, preco: 8.0, disponivel: true }
+                  - id: 347
+                    categoria_id: 12
+                    nome: Portuguesa
+                    descricao: null
+                    imagem_url: null
+                    preco: 69.9
+                    disponivel: true
+                    grupos_opcoes:
+                      - id: sabores
+                        nome: Sabores
+                        minimo: 0
+                        maximo: 1
+                        tipo_preco: media
+                        quantidades_permitidas: [1]
+                        opcoes:
+                          - { id: 'sabor:346', nome: Calabresa, preco: 64.9, disponivel: true }
+                      - id: 'pergunta:7'
+                        nome: Escolha a borda
+                        minimo: 1
+                        maximo: 1
+                        tipo_preco: soma
+                        opcoes:
+                          - { id: 'pergunta_opcao:21', nome: Sem borda, preco: 0.0, disponivel: true }
+                          - { id: 'pergunta_opcao:22', nome: Catupiry, preco: 12.0, disponivel: true }
+                      - id: adicionais
+                        nome: Adicionais
+                        minimo: 0
+                        maximo: 1
+                        tipo_preco: soma
+                        opcoes:
+                          - { id: 'adicional:3', nome: Bacon, preco: 8.0, disponivel: true }
+                  - id: 512
+                    categoria_id: 20
+                    nome: Coca-Cola 2L
+                    descricao: null
+                    imagem_url: null
+                    preco: 14.0
+                    disponivel: true
+                    grupos_opcoes: []
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '429':
+          $ref: '#/components/responses/LimiteExcedido'
+
+  /catalogo/versao:
+    get:
+      tags: [Catálogo]
+      operationId: consultarVersaoCatalogo
+      summary: Só a versão do catálogo
+      description: |
+        Para polling: a mesma `versao` e o mesmo `gerado_em` do
+        `GET /catalogo`, sem o conteúdo. Se a `versao` mudou, baixe o
+        catálogo de novo.
+      responses:
+        '200':
+          description: Versão atual.
+          headers:
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VersaoCatalogo'
+              example:
+                versao: dcd199deee118c6c3d322676b863b824bc8fc3d183a22b06c120f86578795aec
+                gerado_em: '2026-12-11T20:00:00-03:00'
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '429':
+          $ref: '#/components/responses/LimiteExcedido'
+
+  /pedidos:
+    post:
+      tags: [Pedidos]
+      operationId: enviarPedido
+      summary: Enviar um pedido
+      description: |
+        Cria o pedido na loja, já pago online. Idempotente pelo `id_externo`:
+        o mesmo `id_externo` no mesmo canal responde `200` com o pedido que já
+        existe, sem criar outro e sem comparar o corpo. Veja as *Regras do
+        pedido* na introdução.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PedidoEntrada'
+            examples:
+              meioAMeio:
+                summary: Pizza meio a meio com borda e adicional, bebida e desconto
+                value:
+                  id_externo: APPX-12345
+                  criado_em: '2026-12-11T19:58:00-03:00'
+                  cliente:
+                    nome: Maria
+                    telefone: '64999990000'
+                  itens:
+                    - produto_id: 346
+                      quantidade: 1
+                      preco_unitario: 67.4
+                      observacao: Sem cebola
+                      opcoes:
+                        - { opcao_id: 'sabor:347', quantidade: 1, preco: 69.9 }
+                        - { opcao_id: 'pergunta_opcao:22', quantidade: 1, preco: 12.0 }
+                        - { opcao_id: 'adicional:3', quantidade: 1, preco: 8.0 }
+                    - produto_id: 512
+                      quantidade: 2
+                      preco_unitario: 14.0
+                      observacao: null
+                      opcoes: []
+                  valores:
+                    subtotal: 115.4
+                    desconto: 10.0
+                    taxa_entrega: 7.0
+                    total: 112.4
+                  pagamento:
+                    pago_online: true
+                    metodo: pix
+                    valor: 112.4
+                  observacao: Interfone 12
+      responses:
+        '201':
+          description: Pedido criado, aguardando o aceite da loja.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PedidoRecebido'
+              examples:
+                criado:
+                  summary: Criado
+                  value:
+                    pedido_id: 58731
+                    id_externo: APPX-12345
+                    status: aguardando_aceite
+                    alertas: []
+                comAlerta:
+                  summary: Criado com preço diferente do catálogo
+                  value:
+                    pedido_id: 58732
+                    id_externo: APPX-12346
+                    status: aguardando_aceite
+                    alertas:
+                      - tipo: divergencia_preco
+                        mensagem: 'Calabresa: preço enviado R$ 52,00, preço do canal R$ 50,00.'
+                        item: 0
+                modoTeste:
+                  summary: Criado em modo teste (sem pedido no ERP)
+                  value:
+                    pedido_id: null
+                    id_externo: APPX-12345
+                    status: aguardando_aceite
+                    alertas: []
+        '200':
+          description: |
+            O `id_externo` já existia neste canal. Devolve o pedido existente,
+            com o status atual e os alertas da criação; nada é criado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PedidoRecebido'
+              example:
+                pedido_id: 58731
+                id_externo: APPX-12345
+                status: aceito
+                alertas: []
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '409':
+          description: Loja fechada (pedido novo), ou pedido já excluído no ERP (reenvio).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                lojaFechada:
+                  summary: Loja fechada
+                  value:
+                    erro: loja_fechada
+                    mensagem: 'A loja está fechada e não recebe pedidos agora. Próxima abertura: hoje às 18:00.'
+                pedidoIndisponivel:
+                  $ref: '#/components/examples/PedidoIndisponivel'
+        '422':
+          description: |
+            Pedido recusado. `erros` traz as mensagens pelo caminho do campo.
+            Primeiro vêm só os erros de formato; com o formato certo, vêm todos
+            os erros de cadastro e de contas.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErroValidacao'
+              examples:
+                formato:
+                  summary: Erros de formato
+                  value:
+                    erro: pedido_invalido
+                    mensagem: O pedido tem campos ausentes ou em formato inválido.
+                    erros:
+                      cliente.nome: [O campo nome do cliente é obrigatório.]
+                      itens.0.quantidade: [O campo quantidade do item deve ser pelo menos 1.]
+                      pagamento.pago_online: [Só são aceitos pedidos pagos online (pago_online = true).]
+                cadastro:
+                  summary: Erros de cadastro e de contas
+                  value:
+                    erro: pedido_invalido
+                    mensagem: O pedido tem itens ou valores inválidos.
+                    erros:
+                      itens.0.opcoes.2.opcao_id: [O adicional adicional:999 não é vinculado a este produto.]
+                      valores.subtotal: ['A soma dos itens (R$ 115,40) não confere com o subtotal (R$ 100,00).']
+                      valores.total: ['Subtotal − desconto + taxa de entrega (R$ 97,00) não confere com o total (R$ 112,40).']
+        '429':
+          $ref: '#/components/responses/LimiteExcedido'
+
+  /pedidos/{id_externo}:
+    parameters:
+      - $ref: '#/components/parameters/IdExterno'
+    get:
+      tags: [Pedidos]
+      operationId: consultarPedido
+      summary: Situação de um pedido
+      description: |
+        Situação atual do pedido. O mesmo corpo vai em `dados` dos eventos
+        `pedido.*`, então o app pode usar um parser só.
+      responses:
+        '200':
+          description: Situação do pedido.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SituacaoPedido'
+              examples:
+                aceito:
+                  summary: Aceito
+                  value:
+                    pedido_id: 58731
+                    id_externo: APPX-12345
+                    status: aceito
+                    status_atualizado_em: '2026-12-11T20:02:00-03:00'
+                    tempo_estimado_minutos: 35
+                    motivo: null
+                    alertas: []
+                recusado:
+                  summary: Recusado pela loja
+                  value:
+                    pedido_id: 58731
+                    id_externo: APPX-12345
+                    status: recusado
+                    status_atualizado_em: '2026-12-11T20:03:00-03:00'
+                    tempo_estimado_minutos: null
+                    motivo: Produto indisponível
+                    alertas: []
+                cancelamentoSolicitado:
+                  summary: Em preparo, com cancelamento pedido pelo app
+                  value:
+                    pedido_id: 58731
+                    id_externo: APPX-12345
+                    status: em_preparo
+                    status_atualizado_em: '2026-12-11T20:10:00-03:00'
+                    tempo_estimado_minutos: 35
+                    motivo: null
+                    alertas:
+                      - tipo: cancelamento_solicitado
+                        mensagem: 'O app pediu o cancelamento depois do início do preparo (motivo: demorou).'
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '404':
+          $ref: '#/components/responses/NaoEncontrado'
+        '409':
+          description: O pedido foi excluído no ERP.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                pedidoIndisponivel:
+                  $ref: '#/components/examples/PedidoIndisponivel'
+        '429':
+          $ref: '#/components/responses/LimiteExcedido'
+
+  /pedidos/{id_externo}/cancelamento:
+    parameters:
+      - $ref: '#/components/parameters/IdExterno'
+    post:
+      tags: [Pedidos]
+      operationId: cancelarPedido
+      summary: Pedir o cancelamento
+      description: |
+        Em `aguardando_aceite` ou `aceito`, cancela na hora e responde `200`
+        com status `cancelado`. Pedido já `cancelado` ou `recusado` responde
+        `200` sem mudar nada. De `em_preparo` em diante responde `409
+        cancelamento_nao_permitido` e a loja recebe um alerta
+        (`cancelamento_solicitado`) para decidir; se ela cancelar, o app recebe
+        `pedido.cancelado`. O cancelamento atendido aqui **não** gera evento.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CancelamentoEntrada'
+            example:
+              motivo: cliente desistiu
+      responses:
+        '200':
+          description: Pedido cancelado (agora ou antes).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SituacaoPedido'
+              examples:
+                cancelado:
+                  summary: Cancelado agora
+                  value:
+                    pedido_id: 58731
+                    id_externo: APPX-12345
+                    status: cancelado
+                    status_atualizado_em: '2026-12-11T20:01:00-03:00'
+                    tempo_estimado_minutos: null
+                    motivo: 'Cliente desistiu (Solicitado pelo app: cliente desistiu)'
+                    alertas: []
+                modoTeste:
+                  summary: Cancelado em modo teste
+                  value:
+                    pedido_id: null
+                    id_externo: APPX-12345
+                    status: cancelado
+                    status_atualizado_em: '2026-12-11T20:01:00-03:00'
+                    tempo_estimado_minutos: null
+                    motivo: cliente desistiu
+                    alertas: []
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '404':
+          $ref: '#/components/responses/NaoEncontrado'
+        '409':
+          description: Cancelamento não permitido (já em preparo ou depois), ou pedido excluído no ERP.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+              examples:
+                cancelamentoNaoPermitido:
+                  summary: Já em preparo
+                  value:
+                    erro: cancelamento_nao_permitido
+                    mensagem: O pedido já está em preparo e não pode mais ser cancelado pelo app. A loja foi avisada do pedido de cancelamento.
+                pedidoIndisponivel:
+                  $ref: '#/components/examples/PedidoIndisponivel'
+        '429':
+          $ref: '#/components/responses/LimiteExcedido'
+
+webhooks:
+  pedido.aceito:
+    post:
+      operationId: webhookPedidoAceito
+      summary: pedido.aceito
+      description: A loja aceitou o pedido. `dados.tempo_estimado_minutos` traz a previsão de preparo.
+      parameters: &cabecalhosWebhook
+        - $ref: '#/components/parameters/XAssinatura'
+        - $ref: '#/components/parameters/XEvento'
+        - $ref: '#/components/parameters/XIdEvento'
+        - $ref: '#/components/parameters/XTentativa'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EventoPedido'
+            example:
+              evento: pedido.aceito
+              id_evento: 9a2e528c-eb67-4840-8b95-6c3b6be4c4d4
+              ocorrido_em: '2026-12-11T20:02:00-03:00'
+              dados:
+                pedido_id: 58731
+                id_externo: APPX-12345
+                status: aceito
+                status_atualizado_em: '2026-12-11T20:02:00-03:00'
+                tempo_estimado_minutos: 35
+                motivo: null
+                alertas: []
+      responses: &respostasWebhook
+        '2XX':
+          description: Recebido. Qualquer 2xx confirma a entrega; o corpo da resposta é ignorado.
+        default:
+          description: Qualquer outra resposta (ou nenhuma em 8 s) gera nova tentativa depois de 1, 5, 15 e 60 minutos.
+
+  pedido.em_preparo:
+    post:
+      operationId: webhookPedidoEmPreparo
+      summary: pedido.em_preparo
+      description: O pedido entrou em produção. A partir daqui o app não cancela mais sozinho.
+      parameters: *cabecalhosWebhook
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EventoPedido'
+            example:
+              evento: pedido.em_preparo
+              id_evento: 3f0c2b1e-6a51-4a7d-9a54-1d0f2b7c8e11
+              ocorrido_em: '2026-12-11T20:06:00-03:00'
+              dados:
+                pedido_id: 58731
+                id_externo: APPX-12345
+                status: em_preparo
+                status_atualizado_em: '2026-12-11T20:06:00-03:00'
+                tempo_estimado_minutos: 35
+                motivo: null
+                alertas: []
+      responses: *respostasWebhook
+
+  pedido.pronto:
+    post:
+      operationId: webhookPedidoPronto
+      summary: pedido.pronto
+      description: O pedido está pronto para o entregador do app retirar.
+      parameters: *cabecalhosWebhook
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EventoPedido'
+            example:
+              evento: pedido.pronto
+              id_evento: 6c1d8f0a-2b3e-4c5d-8e9f-0a1b2c3d4e5f
+              ocorrido_em: '2026-12-11T20:31:00-03:00'
+              dados:
+                pedido_id: 58731
+                id_externo: APPX-12345
+                status: pronto
+                status_atualizado_em: '2026-12-11T20:31:00-03:00'
+                tempo_estimado_minutos: 35
+                motivo: null
+                alertas: []
+      responses: *respostasWebhook
+
+  pedido.retirado:
+    post:
+      operationId: webhookPedidoRetirado
+      summary: pedido.retirado
+      description: O entregador do app retirou o pedido.
+      parameters: *cabecalhosWebhook
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EventoPedido'
+            example:
+              evento: pedido.retirado
+              id_evento: 0b7e4c2a-9d18-4f63-b2a5-7c6e1f3d9a20
+              ocorrido_em: '2026-12-11T20:40:00-03:00'
+              dados:
+                pedido_id: 58731
+                id_externo: APPX-12345
+                status: retirado
+                status_atualizado_em: '2026-12-11T20:40:00-03:00'
+                tempo_estimado_minutos: 35
+                motivo: null
+                alertas: []
+      responses: *respostasWebhook
+
+  pedido.recusado:
+    post:
+      operationId: webhookPedidoRecusado
+      summary: pedido.recusado
+      description: A loja recusou o pedido antes de aceitar. `dados.motivo` traz o motivo.
+      parameters: *cabecalhosWebhook
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EventoPedido'
+            example:
+              evento: pedido.recusado
+              id_evento: 5e2a7b9c-1d34-4e8f-a6b0-c9d8e7f6a5b4
+              ocorrido_em: '2026-12-11T20:03:00-03:00'
+              dados:
+                pedido_id: 58731
+                id_externo: APPX-12345
+                status: recusado
+                status_atualizado_em: '2026-12-11T20:03:00-03:00'
+                tempo_estimado_minutos: null
+                motivo: Produto indisponível
+                alertas: []
+      responses: *respostasWebhook
+
+  pedido.cancelado:
+    post:
+      operationId: webhookPedidoCancelado
+      summary: pedido.cancelado
+      description: |
+        A loja cancelou o pedido depois do aceite (pode ser até depois de
+        `pedido.retirado`). `dados.motivo` traz o motivo. Não é enviado quando
+        o cancelamento foi pedido pelo próprio app e atendido na hora.
+      parameters: *cabecalhosWebhook
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EventoPedido'
+            example:
+              evento: pedido.cancelado
+              id_evento: 8d4f2e1a-7b6c-4a59-9e3d-2c1b0a9f8e7d
+              ocorrido_em: '2026-12-11T20:15:00-03:00'
+              dados:
+                pedido_id: 58731
+                id_externo: APPX-12345
+                status: cancelado
+                status_atualizado_em: '2026-12-11T20:15:00-03:00'
+                tempo_estimado_minutos: 35
+                motivo: Produto indisponível (acabou a massa de borda)
+                alertas: []
+      responses: *respostasWebhook
+
+  catalogo.atualizado:
+    post:
+      operationId: webhookCatalogoAtualizado
+      summary: catalogo.atualizado
+      description: |
+        O catálogo do canal mudou (preço, produto, categoria, opção ou
+        disponibilidade). Baixe `GET /catalogo` de novo. A verificação roda a
+        cada minuto; várias mudanças seguidas podem virar um aviso só, com a
+        versão mais nova.
+      parameters: *cabecalhosWebhook
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EventoCatalogo'
+            example:
+              evento: catalogo.atualizado
+              id_evento: 2a9b8c7d-6e5f-4a3b-8c1d-0e9f8a7b6c5d
+              ocorrido_em: '2026-12-11T20:05:00-03:00'
+              dados:
+                versao: 7f3c9e1b2d4a6f8e0c2b4d6f8a0c2e4b6d8f0a2c4e6b8d0f2a4c6e8b0d2f4a6c
+      responses: *respostasWebhook
+
+  loja.aberta:
+    post:
+      operationId: webhookLojaAberta
+      summary: loja.aberta
+      description: A loja passou a receber pedidos do canal. `dados` é o mesmo corpo do `GET /loja`.
+      parameters: *cabecalhosWebhook
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EventoLoja'
+            example:
+              evento: loja.aberta
+              id_evento: 4b3a2c1d-0e9f-4a8b-9c7d-6e5f4a3b2c1d
+              ocorrido_em: '2026-12-11T18:00:00-03:00'
+              dados:
+                aberta: true
+                tempo_estimado_minutos: 40
+                proxima_abertura: null
+                fechada_ate: null
+                horarios:
+                  - { dia_semana: 5, abre: '18:00', fecha: '23:30' }
+      responses: *respostasWebhook
+
+  loja.fechada:
+    post:
+      operationId: webhookLojaFechada
+      summary: loja.fechada
+      description: |
+        A loja deixou de receber pedidos do canal (fim do horário ou pausa
+        feita pela loja). `dados` é o mesmo corpo do `GET /loja`; na pausa,
+        `fechada_ate` traz o fim previsto.
+      parameters: *cabecalhosWebhook
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EventoLoja'
+            example:
+              evento: loja.fechada
+              id_evento: 1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f
+              ocorrido_em: '2026-12-11T20:00:00-03:00'
+              dados:
+                aberta: false
+                tempo_estimado_minutos: 40
+                proxima_abertura: hoje às 20:30
+                fechada_ate: '2026-12-11T20:30:00-03:00'
+                horarios:
+                  - { dia_semana: 5, abre: '18:00', fecha: '23:30' }
+      responses: *respostasWebhook
+
+  teste.ping:
+    post:
+      operationId: webhookTestePing
+      summary: teste.ping
+      description: |
+        Evento de teste, enviado à mão pela loja para conferir a URL e a
+        assinatura. Uma tentativa só, sem retentativa. `dados.canal` é o
+        identificador do canal na loja.
+      parameters: *cabecalhosWebhook
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EventoTeste'
+            example:
+              evento: teste.ping
+              id_evento: 7e6d5c4b-3a2f-4e1d-9c0b-a9f8e7d6c5b4
+              ocorrido_em: '2026-12-11T15:00:00-03:00'
+              dados:
+                canal: appx-homologacao
+      responses: *respostasWebhook
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Token do canal, gerado pela loja e mostrado uma única vez.
+
+  parameters:
+    IdExterno:
+      name: id_externo
+      in: path
+      required: true
+      description: O `id_externo` que o app enviou no `POST /pedidos`.
+      schema:
+        type: string
+        maxLength: 100
+      example: APPX-12345
+    XAssinatura:
+      name: X-Assinatura
+      in: header
+      required: true
+      description: '`sha256=` seguido do HMAC-SHA256 (hexadecimal) dos bytes exatos do corpo, com o segredo do canal.'
+      schema:
+        type: string
+        pattern: '^sha256=[0-9a-f]{64}$'
+    XEvento:
+      name: X-Evento
+      in: header
+      required: true
+      description: O mesmo valor do campo `evento` do corpo.
+      schema:
+        type: string
+    XIdEvento:
+      name: X-Id-Evento
+      in: header
+      required: true
+      description: O mesmo valor do campo `id_evento` do corpo.
+      schema:
+        type: string
+        format: uuid
+    XTentativa:
+      name: X-Tentativa
+      in: header
+      required: true
+      description: Número da tentativa de entrega, a partir de 1 (volta a 1 num reenvio manual).
+      schema:
+        type: string
+        pattern: '^[0-9]+$'
+
+  headers:
+    X-RateLimit-Limit:
+      description: Requisições permitidas por minuto no canal.
+      schema:
+        type: integer
+    X-RateLimit-Remaining:
+      description: Requisições que ainda restam no minuto.
+      schema:
+        type: integer
+    Retry-After:
+      description: Segundos até o limite liberar.
+      schema:
+        type: integer
+
+  examples:
+    PedidoIndisponivel:
+      summary: Pedido excluído no ERP
+      value:
+        erro: pedido_indisponivel
+        mensagem: Este pedido foi excluído no ERP.
+
+  responses:
+    NaoAutenticado:
+      description: Token ausente, inválido ou de canal desativado.
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+          example: Bearer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Erro'
+          example:
+            erro: token_invalido
+            mensagem: Token de acesso ausente, inválido ou de canal inativo.
+    NaoEncontrado:
+      description: O `id_externo` não é de um pedido deste canal.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Erro'
+          example:
+            erro: nao_encontrado
+            mensagem: Pedido APPX-99999 não encontrado neste canal.
+    LimiteExcedido:
+      description: Mais de 120 requisições por minuto no canal.
+      headers:
+        Retry-After:
+          $ref: '#/components/headers/Retry-After'
+        X-RateLimit-Limit:
+          $ref: '#/components/headers/X-RateLimit-Limit'
+        X-RateLimit-Remaining:
+          $ref: '#/components/headers/X-RateLimit-Remaining'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Erro'
+          example:
+            erro: limite_excedido
+            mensagem: Limite de requisições por minuto excedido. Tente novamente em instantes.
+
+  schemas:
+    Loja:
+      type: object
+      description: Situação da loja para o canal.
+      required: [aberta, tempo_estimado_minutos, proxima_abertura, fechada_ate, horarios]
+      properties:
+        aberta:
+          type: boolean
+          description: Se a loja recebe pedidos do canal agora.
+        tempo_estimado_minutos:
+          type: integer
+          description: Tempo de preparo padrão do canal, em minutos.
+        proxima_abertura:
+          type: [string, 'null']
+          description: |
+            Texto em português para mostrar ao cliente quando a loja está
+            fechada ("hoje às 18:00", "amanhã às 18:00", "no Sábado às 18:00").
+            `null` quando aberta ou sem previsão. Não é uma data: para
+            programar, use `horarios` e `fechada_ate`.
+          examples: [hoje às 18:00]
+        fechada_ate:
+          type: [string, 'null']
+          format: date-time
+          description: Fim da pausa feita pela loja, ou `null` sem pausa.
+        horarios:
+          type: array
+          description: Horários de funcionamento ativos, por dia da semana e abertura.
+          items:
+            $ref: '#/components/schemas/Horario'
+
+    Horario:
+      type: object
+      required: [dia_semana, abre, fecha]
+      properties:
+        dia_semana:
+          type: integer
+          minimum: 0
+          maximum: 6
+          description: 0 = domingo, 6 = sábado.
+        abre:
+          type: string
+          pattern: '^\d{2}:\d{2}$'
+          description: Hora local de abertura (HH:MM).
+        fecha:
+          type: string
+          pattern: '^\d{2}:\d{2}$'
+          description: Hora local de fechamento (HH:MM).
+
+    VersaoCatalogo:
+      type: object
+      required: [versao, gerado_em]
+      properties:
+        versao:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: SHA-256 do conteúdo do catálogo. Muda só quando o conteúdo muda.
+        gerado_em:
+          type: string
+          format: date-time
+          description: Quando o catálogo em cache foi montado (até 60 s atrás).
+
+    Catalogo:
+      type: object
+      required: [versao, gerado_em, categorias, produtos]
+      properties:
+        versao:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: SHA-256 do conteúdo do catálogo. Muda só quando o conteúdo muda.
+        gerado_em:
+          type: string
+          format: date-time
+          description: Quando o catálogo em cache foi montado (até 60 s atrás).
+        categorias:
+          type: array
+          description: Categorias que têm ao menos um produto publicado, na ordem do cardápio.
+          items:
+            $ref: '#/components/schemas/Categoria'
+        produtos:
+          type: array
+          description: Produtos habilitados para o canal, por categoria e na ordem do cardápio.
+          items:
+            $ref: '#/components/schemas/Produto'
+
+    Categoria:
+      type: object
+      required: [id, nome, ordem, disponivel]
+      properties:
+        id:
+          type: integer
+          description: ID da categoria no ERP.
+        nome:
+          type: string
+        ordem:
+          type: integer
+          description: Ordem de exibição (menor primeiro).
+        disponivel:
+          type: boolean
+          description: Se a categoria aparece no cardápio da loja.
+
+    Produto:
+      type: object
+      required: [id, categoria_id, nome, descricao, imagem_url, preco, disponivel, grupos_opcoes]
+      properties:
+        id:
+          type: integer
+          description: ID do produto no ERP. É o `produto_id` do pedido.
+        categoria_id:
+          type: integer
+        nome:
+          type: string
+        descricao:
+          type: [string, 'null']
+          description: Ingredientes ou descrição; `null` quando não cadastrada.
+        imagem_url:
+          type: [string, 'null']
+          format: uri
+          description: URL absoluta da foto; `null` sem foto.
+        preco:
+          type: number
+          description: Preço do canal, em reais.
+        disponivel:
+          type: boolean
+          description: '`false` = pausado (por exemplo, sem estoque). Não venda.'
+        grupos_opcoes:
+          type: array
+          description: Na ordem sabores, perguntas e adicionais. Grupo sem opção não aparece.
+          items:
+            $ref: '#/components/schemas/GrupoOpcoes'
+
+    GrupoOpcoes:
+      type: object
+      required: [id, nome, minimo, maximo, tipo_preco, opcoes]
+      properties:
+        id:
+          type: string
+          description: |
+            `sabores` (outros sabores da pizza), `pergunta:{id}` (uma pergunta
+            do cadastro, como a borda) ou `adicionais`.
+          examples: [sabores, 'pergunta:7', adicionais]
+        nome:
+          type: string
+        minimo:
+          type: integer
+          description: Mínimo de opções escolhidas no grupo.
+        maximo:
+          type: integer
+          description: Máximo de opções escolhidas no grupo.
+        tipo_preco:
+          type: string
+          enum: [media, maior, soma]
+          description: |
+            `media` ou `maior`: só no grupo `sabores`, diz como calcular o
+            `preco_unitario` da pizza a partir dos preços do produto e dos
+            sabores. `soma`: o `preco` de cada opção escolhida soma ao item.
+        quantidades_permitidas:
+          type: array
+          description: |
+            Só no grupo `sabores`: quantos sabores **além do produto** são
+            aceitos (`[1]` = meio a meio; `[1, 2]` = 2 ou 3 sabores).
+          items:
+            type: integer
+            minimum: 1
+        opcoes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Opcao'
+
+    Opcao:
+      type: object
+      required: [id, nome, preco, disponivel]
+      properties:
+        id:
+          type: string
+          description: '`sabor:{produto_id}`, `pergunta_opcao:{id}` ou `adicional:{id}`. É o `opcao_id` do pedido.'
+          examples: ['sabor:347', 'pergunta_opcao:22', 'adicional:3']
+        nome:
+          type: string
+        preco:
+          type: number
+          description: |
+            No sabor, o preço do canal daquele sabor (entra na média ou no
+            maior). Na pergunta e no adicional, o valor somado ao item, já com
+            o acréscimo do canal.
+        disponivel:
+          type: boolean
+          description: No sabor, `false` = sabor pausado. Opções de pergunta e adicionais vêm sempre `true`.
+
+    PedidoEntrada:
+      type: object
+      required: [id_externo, cliente, itens, valores, pagamento]
+      properties:
+        id_externo:
+          type: string
+          maxLength: 100
+          description: ID do pedido no app. Único por canal; é a chave da idempotência.
+        criado_em:
+          type: [string, 'null']
+          format: date-time
+          description: Quando o cliente fez o pedido no app.
+        cliente:
+          $ref: '#/components/schemas/ClienteEntrada'
+        itens:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/ItemEntrada'
+        valores:
+          $ref: '#/components/schemas/ValoresEntrada'
+        pagamento:
+          $ref: '#/components/schemas/PagamentoEntrada'
+        observacao:
+          type: [string, 'null']
+          maxLength: 500
+          description: Observação geral do pedido. Em modo teste, `#recusar` faz o simulador recusar o pedido.
+
+    ClienteEntrada:
+      type: object
+      required: [nome]
+      properties:
+        nome:
+          type: string
+          maxLength: 150
+        telefone:
+          type: [string, 'null']
+          maxLength: 30
+
+    ItemEntrada:
+      type: object
+      required: [produto_id, quantidade, preco_unitario]
+      properties:
+        produto_id:
+          type: integer
+          description: '`id` do produto no catálogo. Na pizza de vários sabores, é o primeiro sabor.'
+        quantidade:
+          type: integer
+          minimum: 1
+          maximum: 999
+        preco_unitario:
+          type: number
+          minimum: 0
+          description: |
+            Preço de uma unidade sem as opções de pergunta e adicionais. Na
+            pizza de vários sabores, o preço da pizza pelo `tipo_preco` do
+            grupo `sabores`.
+        observacao:
+          type: [string, 'null']
+          maxLength: 500
+        opcoes:
+          type: [array, 'null']
+          items:
+            $ref: '#/components/schemas/OpcaoEntrada'
+
+    OpcaoEntrada:
+      type: object
+      required: [opcao_id, quantidade, preco]
+      properties:
+        opcao_id:
+          type: string
+          maxLength: 60
+          description: '`id` da opção no catálogo (`sabor:`, `pergunta_opcao:` ou `adicional:`).'
+        quantidade:
+          type: integer
+          minimum: 1
+          maximum: 1
+          description: Sempre 1. Cada opção vai no máximo uma vez por item.
+        preco:
+          type: number
+          minimum: 0
+          description: |
+            Valor cobrado pela opção, por unidade do item. No sabor é só
+            informativo (o preço da pizza está no `preco_unitario`).
+
+    ValoresEntrada:
+      type: object
+      required: [subtotal, desconto, taxa_entrega, total]
+      properties:
+        subtotal:
+          type: number
+          minimum: 0
+          description: Soma dos itens.
+        desconto:
+          type: number
+          minimum: 0
+          description: Desconto dado ao cliente. Não pode passar do subtotal. É rateado nos itens do pedido na loja.
+        taxa_entrega:
+          type: number
+          minimum: 0
+          description: Taxa de entrega cobrada pelo app. Fica registrada, mas não entra no total do pedido na loja.
+        total:
+          type: number
+          minimum: 0
+          description: '`subtotal − desconto + taxa_entrega`.'
+
+    PagamentoEntrada:
+      type: object
+      required: [pago_online, valor]
+      properties:
+        pago_online:
+          type: boolean
+          const: true
+          description: Sempre `true`. Pedido a pagar na entrega não é aceito.
+        metodo:
+          type: [string, 'null']
+          maxLength: 30
+          description: Meio de pagamento no app, em texto livre (por exemplo `pix`, `cartao`).
+          examples: [pix]
+        valor:
+          type: number
+          minimum: 0
+          description: Valor pago. Igual ao `valores.total`.
+
+    PedidoRecebido:
+      type: object
+      required: [pedido_id, id_externo, status, alertas]
+      properties:
+        pedido_id:
+          type: [integer, 'null']
+          description: Número do pedido na loja. `null` em modo teste.
+        id_externo:
+          type: string
+        status:
+          $ref: '#/components/schemas/StatusPedido'
+        alertas:
+          type: array
+          description: Alertas gerados na criação (não recusam o pedido).
+          items:
+            $ref: '#/components/schemas/Alerta'
+
+    SituacaoPedido:
+      type: object
+      description: Corpo do `GET /pedidos/{id_externo}` e `dados` dos eventos `pedido.*`.
+      required: [pedido_id, id_externo, status, status_atualizado_em, tempo_estimado_minutos, motivo, alertas]
+      properties:
+        pedido_id:
+          type: [integer, 'null']
+          description: Número do pedido na loja. `null` em modo teste.
+        id_externo:
+          type: string
+        status:
+          $ref: '#/components/schemas/StatusPedido'
+        status_atualizado_em:
+          type: [string, 'null']
+          format: date-time
+          description: Quando o pedido entrou no status atual. Use para descartar eventos antigos.
+        tempo_estimado_minutos:
+          type: [integer, 'null']
+          description: Previsão de preparo informada pela loja no aceite.
+        motivo:
+          type: [string, 'null']
+          description: Motivo da recusa ou do cancelamento; `null` nos demais status.
+        alertas:
+          type: array
+          items:
+            $ref: '#/components/schemas/Alerta'
+
+    StatusPedido:
+      type: string
+      enum: [aguardando_aceite, aceito, em_preparo, pronto, retirado, concluido, recusado, cancelado]
+      description: Status do pedido no contrato (veja *Ciclo de vida do pedido*).
+
+    Alerta:
+      type: object
+      required: [tipo, mensagem]
+      properties:
+        tipo:
+          type: string
+          enum: [divergencia_preco, produto_pausado, cancelamento_solicitado]
+          description: |
+            `divergencia_preco`: preço enviado diferente do preço do canal.
+            `produto_pausado`: produto ou sabor pausado na loja.
+            `cancelamento_solicitado`: o app pediu o cancelamento depois do
+            início do preparo.
+        mensagem:
+          type: string
+        item:
+          type: integer
+          description: Posição do item no `itens` enviado (a partir de 0). Não vem em `cancelamento_solicitado`.
+
+    CancelamentoEntrada:
+      type: object
+      properties:
+        motivo:
+          type: [string, 'null']
+          description: Motivo do cancelamento, mostrado à loja. Mais de 255 caracteres são cortados.
+
+    Erro:
+      type: object
+      required: [erro, mensagem]
+      properties:
+        erro:
+          type: string
+          description: Código estável do erro.
+          enum:
+            - token_invalido
+            - nao_encontrado
+            - metodo_nao_permitido
+            - loja_fechada
+            - cancelamento_nao_permitido
+            - pedido_indisponivel
+            - pedido_invalido
+            - limite_excedido
+        mensagem:
+          type: string
+          description: Texto em português para pessoas. Pode mudar; não use para decidir.
+
+    ErroValidacao:
+      type: object
+      required: [erro, mensagem, erros]
+      properties:
+        erro:
+          type: string
+          const: pedido_invalido
+        mensagem:
+          type: string
+        erros:
+          type: object
+          description: Mensagens pelo caminho do campo no corpo enviado (por exemplo `itens.0.opcoes.1.opcao_id`).
+          additionalProperties:
+            type: array
+            items:
+              type: string
+
+    EventoWebhook:
+      type: object
+      description: Corpo comum de todo aviso enviado pelo ERP.
+      required: [evento, id_evento, ocorrido_em, dados]
+      properties:
+        evento:
+          type: string
+          enum:
+            - pedido.aceito
+            - pedido.em_preparo
+            - pedido.pronto
+            - pedido.retirado
+            - pedido.recusado
+            - pedido.cancelado
+            - catalogo.atualizado
+            - loja.aberta
+            - loja.fechada
+            - teste.ping
+        id_evento:
+          type: string
+          format: uuid
+          description: Único por fato. Retentativas e reenvios mandam o mesmo. Deduplique por ele.
+        ocorrido_em:
+          type: string
+          format: date-time
+          description: Quando o fato aconteceu na loja.
+        dados:
+          type: object
+          description: Conteúdo do evento; o formato depende da família (pedido, catálogo, loja ou teste).
+
+    EventoPedido:
+      allOf:
+        - $ref: '#/components/schemas/EventoWebhook'
+        - type: object
+          properties:
+            evento:
+              enum: [pedido.aceito, pedido.em_preparo, pedido.pronto, pedido.retirado, pedido.recusado, pedido.cancelado]
+            dados:
+              $ref: '#/components/schemas/DadosEventoPedido'
+
+    EventoCatalogo:
+      allOf:
+        - $ref: '#/components/schemas/EventoWebhook'
+        - type: object
+          properties:
+            evento:
+              const: catalogo.atualizado
+            dados:
+              $ref: '#/components/schemas/DadosEventoCatalogo'
+
+    EventoLoja:
+      allOf:
+        - $ref: '#/components/schemas/EventoWebhook'
+        - type: object
+          properties:
+            evento:
+              enum: [loja.aberta, loja.fechada]
+            dados:
+              $ref: '#/components/schemas/DadosEventoLoja'
+
+    EventoTeste:
+      allOf:
+        - $ref: '#/components/schemas/EventoWebhook'
+        - type: object
+          properties:
+            evento:
+              const: teste.ping
+            dados:
+              $ref: '#/components/schemas/DadosEventoTeste'
+
+    DadosEventoPedido:
+      description: O mesmo corpo do `GET /pedidos/{id_externo}`.
+      $ref: '#/components/schemas/SituacaoPedido'
+
+    DadosEventoCatalogo:
+      type: object
+      required: [versao]
+      properties:
+        versao:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: Nova versão do catálogo (a mesma que o `GET /catalogo/versao` vai mostrar).
+
+    DadosEventoLoja:
+      description: O mesmo corpo do `GET /loja`.
+      $ref: '#/components/schemas/Loja'
+
+    DadosEventoTeste:
+      type: object
+      required: [canal]
+      properties:
+        canal:
+          type: string
+          description: Identificador (slug) do canal na loja.
