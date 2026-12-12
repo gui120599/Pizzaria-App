@@ -3,7 +3,7 @@
 > **Desenho:** `docs/specs/2026-12-11-integracao-apps-delivery-design.md` (§5.3, §6.1, §6.2, §7, §11).
 > **Base:** Fases 1 e 2 concluídas (`docs/planos/integracao-apps-delivery-fase1.md` e `-fase2.md`). O `pedidos_externos.status_externo` já é mantido em dia pelo `PedidoExternoStatusObserver` (D27). Esta fase só "publica".
 > **Branch:** `feature/integracao-apps-delivery`.
-> **Status:** aprovado pelo Guilherme em 12/12/2026, com a D39 (Pausar apps) incluída. Em execução.
+> **Status:** aprovado pelo Guilherme em 12/12/2026, com a D39 (Pausar apps) incluída. Concluída em 12/12/2026 (ver §8).
 > **Escopo (desenho §10):**
 > - outbox em `integracao_mensagens` (direção `saida`) e envio por webhook assinado, com retentativas;
 > - eventos `pedido.*`, `catalogo.atualizado`, `loja.aberta` e `loja.fechada`;
@@ -217,5 +217,42 @@ Em `integracao_mensagens` não muda nada (F1). O `id_evento` mora no `payload`.
 - **Cancelado depois de retirado** (desfazer o Retirado por estorno): o app precisa aceitar `pedido.cancelado` depois de `pedido.retirado`. Fica documentado na Fase 4.
 - **URL apontando para a rede interna:** só o Admin cadastra. Por isso não há bloqueio de IP nesta fase.
 
-## 8. Resultado da execução
-*(preencher ao concluir)*
+## 8. Resultado da execução (12/12/2026)
+
+**Commits:**
+- tarefas: `4414aa48` (dados e corpo do pedido compartilhado) · `08a39639` (publicador) · `91f634ec` (envio com retentativas) · `79d1ec90` (eventos de pedido) · `bd087ba3` (catálogo e loja por comparação) · `649d370a` (pausar/retomar apps) · `702eb47a` (tela de mensagens, reenvio, evento de teste) · `e8b8cdb0` (retenção);
+- correções da revisão: `91c4b48a`, `3f99d367`, `6ddce496`, `bbe11089`.
+
+**Desvios e decisões tomadas na execução:**
+- **D35:** o cancelamento sem evento é só o que o `POST …/cancelamento` responde com 200. É marcado em `CancelamentoPedidoExterno::estaCancelando()` enquanto o `cancelar()` roda. Se o app pede, recebe 409 e a equipe cancela depois, o `pedido.cancelado` sai normalmente.
+- **D36:** a `catalogo.atualizado` pendente recebe o corpo novo, com `id_evento` novo. Se a troca acontece durante um envio, o envio não marca `enviado` e a versão nova sai em seguida.
+- **D38:**
+  - O `VigiaDoCanal` calcula a versão do catálogo dentro do lock do canal.
+  - Pausar e retomar verificam o canal antes e depois. Assim, um canal que o cron nunca viu também avisa `loja.fechada`.
+- **D39:**
+  - Quem pausa no painel é quem pode aceitar pedido de app (`accept:pedido`). Na página do canal, só quem edita o canal.
+  - A opção virou "Até o fim do expediente": vai até o fechamento do horário de funcionamento corrente, inclusive o que passa da meia-noite.
+  - `GET /loja` ganhou `fechada_ate`, e `proxima_abertura` reflete o fim da pausa.
+- **D40:**
+  - O badge e o "Reenviar falhas" não contam o `teste.ping`.
+  - A ação em lote para depois de 30 s.
+- **D41/D32 (configuração):** canal sem segredo, `http://` fora do modo teste ou segredo que não decifra contam como falha registrada e seguem as retentativas. Corrigindo o cadastro dentro da janela, a mensagem sai sem reenvio manual.
+- **Robustez:**
+  - Qualquer erro depois da reserva conta tentativa, e o comando segue para a próxima mensagem.
+  - A URL é mascarada no `ultimo_erro` e na notificação.
+  - Depois de uma falha de conexão, o envio imediato de um canal pula por 60 s e o cron assume. Isso protege o lsphp (F11).
+- **D42:** o evento de teste funciona também com o canal inativo, para homologar antes de ativar.
+
+**Testes:** bateria ampla com 1.265 testes OK: pasta `tests/Feature/Integracao` (254) mais 109 arquivos de totais, promoções, cupom, cardápio e checkout, Atender Pedido, PDV, Stone, cortesia, finalização de venda, contabilização, painel de pedidos, horário de funcionamento, status do pedido e fechamento de caixa. Há só 1 aviso de depreciação do PHPUnit, que não é falha.
+
+**QA no navegador** (cópia do dev `testing_apps_qa`, com um receptor local que confere o HMAC):
+- **Evento de teste:** HTTP 200 em 18 ms. O `http://` fora do modo teste foi recusado.
+- **Ciclo do pedido:** chegaram `pedido.aceito` (30 min), `em_preparo`, `pronto` e `retirado`, sem `concluido`.
+- **Recusa e cancelamento:** a recusa chegou com o motivo. O cancelamento do app em Novos não gerou evento. O cancelamento negado (409) não gerou evento.
+- **Catálogo:** a pausa de produto gerou um único `catalogo.atualizado`, e a segunda verificação, sem mudança, não gerou nada.
+- **Pausar apps:**
+  - O painel mostrou "Apps pausados até HH:MM", e o `GET /loja` respondeu `aberta=false` com `fechada_ate`.
+  - Com o receptor em 500, o `loja.fechada` foi a `falhou` na quinta tentativa e avisou os gestores.
+  - O "Reenviar" da tela entregou a mensagem com o mesmo `id_evento`, e "Retomar apps" mandou `loja.aberta`.
+- **Assinatura:** válida em todas as mensagens.
+- **Console:** sem erros.
