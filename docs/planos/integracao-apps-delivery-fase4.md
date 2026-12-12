@@ -3,7 +3,7 @@
 > **Desenho:** `docs/specs/2026-12-11-integracao-apps-delivery-design.md` (§7 "Modo teste", §9 "Entregáveis para os parceiros", §10).
 > **Base:** Fases 1 a 3 concluídas (`docs/planos/integracao-apps-delivery-fase1.md` a `-fase3.md`). A API recebe pedidos, o painel opera e o ERP avisa o app por webhook.
 > **Branch:** `feature/integracao-apps-delivery`.
-> **Status:** aprovado pelo Guilherme em 12/12/2026, com as perguntas 1, 2 e 3 respondidas "sim" (avanço automático, documentação pública e manual da gerência). Em execução.
+> **Status:** aprovado pelo Guilherme em 12/12/2026, com as perguntas 1, 2 e 3 respondidas "sim" (avanço automático, documentação pública e manual da gerência). **Concluída em 12/12/2026** (seção 7). Sem push e sem merge.
 > **Escopo (desenho §10, item 4):**
 > - modo teste de verdade, com pedidos isolados da operação;
 > - documentação OpenAPI;
@@ -152,4 +152,33 @@ Em `canais_integracao` não muda nada. A simulação automática fica em `config
 7. Repetir com o segundo app.
 
 ## 7. Resultado da execução
-*(preencher ao concluir)*
+
+**Commits** (depois da aprovação `c89d1622e`):
+
+| Commit | Conteúdo |
+|---|---|
+| `0f6e42a07` | Tarefa 1: pedido de teste isolado da operação (migration, D45, D48, D50) |
+| `cf47b06a7` | Relógio congelado num teste de mensagens que oscilava |
+| `6e6064f73` | Tarefa 2: simulador e comando `integracao:simular-pedidos-teste` (D46, D47) |
+| `e1dc45ba9` | Tarefa 4: OpenAPI `docs/api/parceiros-v1.yaml`, `/api/parceiros/v1/openapi.yaml`, `/parceiros/api` e teste de contrato (D52, D53) |
+| `a8205dce7` | Tarefa 3: aba "Pedidos de teste" e checklist de homologação (D49, D51) |
+| `030a55c49` | Redoc em versão fixa (2.5.1): a `latest` da CDN deixava a página em branco |
+| `e22867ed9` | Revisão: ordem por pedido (D36) também nos avisos de pedido de teste; o simulador espera o aviso anterior sair |
+| `4c627f948` | Revisão: 500 no formato `erro_interno` e `proxima_abertura_em` (ISO) na loja |
+| `fc843ab16` | Revisão: retenção poupa canais em modo teste; "Apagar pedidos de teste" descarta avisos pendentes; force delete de canal com pedidos reais é bloqueado; simulador limitado a 50 por execução; chave da simulação gravada com lock |
+| `db9721ba6` | Tarefa 5: `docs/Roteiro-Homologacao-Apps-Delivery.md`/`.pdf` (8 páginas), `docs/Manual-Integracao-Apps-Gerencia.pdf` (19 páginas) e as duas entradas em Ajuda › Manuais (D54, D55) |
+| `85a6b5ecf` | Documentação: espera do simulador e `motivo` como texto livre |
+
+**QA no navegador** (banco de cópia, servidor do host, receptor de webhooks com HMAC):
+- canal "AppX — Homologação" em modo teste: loja, catálogo e versão 200; 4 pedidos com `pedido_id` nulo; repetição 200; 422 de contas; GET do pedido; cancelamento 200 e 409 depois do preparo;
+- simulador levou os pedidos até `concluido`; `#recusar` recusou com "Teste de recusa"; avisos chegaram em ordem e com assinatura válida;
+- nenhum pedido novo no ERP nem no Painel de Pedidos; checklist com 12 de 12;
+- página `/parceiros/api` abre sem erros no console.
+
+**Revisão** (`laravel-reviewer`): 1 achado importante (ordem dos avisos de teste) e 1 menor (500 fora do contrato), mais 6 sugestões adotadas; todos corrigidos com teste.
+
+**Testes:** `tests/Feature/Integracao` com 321 testes; bateria ampla (Integração, Painel de Pedidos, cardápio, atendimento, Stone, promoções, cortesia, finalização, contabilização, fechamento, estoque, produção, cozinha e manuais) com **1.490 testes OK**.
+
+**Pontos para a operação** (ficam no roteiro):
+- o simulador só anda com o cron `schedule:run` ativo;
+- os rótulos dos passos 4, 8 e 9 do checklist contam qualquer 201, qualquer cancelamento 200 e qualquer 409 de cancelamento, respectivamente.
