@@ -2,10 +2,14 @@
 
 namespace App\Console\Commands;
 
+use App\Enums\DirecaoMensagemEnum;
+use App\Enums\StatusMensagemEnum;
 use App\Models\CanalIntegracao;
+use App\Models\IntegracaoMensagem;
 use App\Models\PedidoExterno;
 use App\Services\Integracao\Pedidos\SimuladorPedidoTeste;
 use Illuminate\Console\Command;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Throwable;
 
 /**
@@ -15,10 +19,17 @@ use Throwable;
  * simulacaoAutomaticaLigada, ligada quando a configuração não existe). Assim
  * o parceiro homologa o ciclo inteiro sozinho, a qualquer hora.
  *
- * Um pedido com erro é reportado e não impede os outros.
+ * No máximo LIMITE_POR_EXECUCAO pedidos por execução, os mais antigos
+ * primeiro (ordem de id): o resto anda no minuto seguinte. O pedido com
+ * aviso `pedido.*` ainda pendente fica fora do lote (o simulador não o
+ * avançaria), para não ocupar lugar dos outros. Um pedido com erro
+ * é reportado e não impede os outros.
  */
 class IntegracaoSimularPedidosTeste extends Command
 {
+    /** Pedidos de teste avançados, no máximo, a cada execução. */
+    public const LIMITE_POR_EXECUCAO = 50;
+
     protected $signature = 'integracao:simular-pedidos-teste';
 
     protected $description = 'Avança um passo nos pedidos de teste dos canais em homologação com simulação automática';
@@ -38,7 +49,17 @@ class IntegracaoSimularPedidosTeste extends Command
                 ->teste()
                 ->whereIn('canal_id', $canalIds)
                 ->whereNotIn('status_externo', SimuladorPedidoTeste::TERMINAIS)
+                ->whereNotExists(fn (QueryBuilder $query) => $query
+                    ->selectRaw('1')
+                    ->from('integracao_mensagens')
+                    ->whereColumn('integracao_mensagens.canal_id', 'pedidos_externos.canal_id')
+                    ->whereNull('integracao_mensagens.pedido_id')
+                    ->where('integracao_mensagens.tipo', 'like', IntegracaoMensagem::PREFIXO_EVENTO_PEDIDO.'%')
+                    ->whereColumn('integracao_mensagens.payload->dados->id_externo', 'pedidos_externos.id_externo')
+                    ->where('integracao_mensagens.direcao', DirecaoMensagemEnum::SAIDA->value)
+                    ->where('integracao_mensagens.status', StatusMensagemEnum::PENDENTE->value))
                 ->orderBy('id')
+                ->limit(self::LIMITE_POR_EXECUCAO)
                 ->get();
 
         $avancados = 0;

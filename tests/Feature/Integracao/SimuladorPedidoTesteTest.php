@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Integracao;
 
+use App\Console\Commands\IntegracaoSimularPedidosTeste;
 use App\Enums\DirecaoMensagemEnum;
 use App\Enums\StatusMensagemEnum;
 use App\Exceptions\SimulacaoPedidoTesteException;
@@ -258,6 +259,31 @@ class SimuladorPedidoTesteTest extends TestCase
         $this->simularVezes(1, entregarAvisos: false);
 
         $this->assertSame(StatusExternoPedido::EM_PREPARO, $pedido->refresh()->status_externo, 'Depois que o aviso falha de vez, o pedido volta a andar.');
+    }
+
+    public function test_comando_avanca_no_maximo_50_pedidos_por_execucao_os_mais_antigos_primeiro(): void
+    {
+        $pedidos = PedidoExterno::factory()->deTeste()->doCanal($this->canal)->count(IntegracaoSimularPedidosTeste::LIMITE_POR_EXECUCAO + 1)->create();
+
+        $this->artisan('integracao:simular-pedidos-teste')
+            ->expectsOutput('Pedidos de teste avançados: 50. Com erro: 0.')
+            ->assertSuccessful();
+
+        $this->assertSame(StatusExternoPedido::ACEITO, $pedidos->first()->refresh()->status_externo);
+        $this->assertSame(StatusExternoPedido::AGUARDANDO_ACEITE, $pedidos->last()->refresh()->status_externo);
+    }
+
+    public function test_pedido_com_aviso_pendente_nao_ocupa_lugar_no_lote(): void
+    {
+        $pedidos = PedidoExterno::factory()->deTeste()->doCanal($this->canal)->count(IntegracaoSimularPedidosTeste::LIMITE_POR_EXECUCAO + 1)->create();
+        $this->simulador->aceitar($pedidos->first(), 30);
+
+        $this->artisan('integracao:simular-pedidos-teste')
+            ->expectsOutput('Pedidos de teste avançados: 50. Com erro: 0.')
+            ->assertSuccessful();
+
+        $this->assertSame(StatusExternoPedido::ACEITO, $pedidos->first()->refresh()->status_externo, 'Espera o pedido.aceito sair.');
+        $this->assertSame(StatusExternoPedido::ACEITO, $pedidos->last()->refresh()->status_externo);
     }
 
     public function test_recusar_na_observacao_do_pedido_ou_do_item_recusa_no_primeiro_passo(): void

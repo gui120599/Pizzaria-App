@@ -10,11 +10,13 @@ use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
 use Filament\Actions\ForceDeleteBulkAction;
 use Filament\Actions\RestoreBulkAction;
+use Filament\Notifications\Notification;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\TrashedFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 
 class CanaisIntegracaoTable
 {
@@ -77,7 +79,19 @@ class CanaisIntegracaoTable
             ->toolbarActions([
                 BulkActionGroup::make([
                     DeleteBulkAction::make(),
-                    ForceDeleteBulkAction::make(),
+                    ForceDeleteBulkAction::make()
+                        ->before(function (ForceDeleteBulkAction $action, Collection $records): void {
+                            $comPedidosReais = $records->filter(fn (CanalIntegracao $canal): bool => $canal->temPedidosReais());
+
+                            if ($comPedidosReais->isNotEmpty()) {
+                                Notification::make()
+                                    ->danger()
+                                    ->title('Nenhum canal foi apagado definitivamente')
+                                    ->body('Têm pedidos reais e não podem ser apagados definitivamente: '.$comPedidosReais->pluck('nome')->join(', ').'.')
+                                    ->send();
+                                $action->cancel();
+                            }
+                        }),
                     RestoreBulkAction::make(),
                 ]),
             ]);

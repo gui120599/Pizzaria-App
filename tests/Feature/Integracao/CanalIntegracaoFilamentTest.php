@@ -8,10 +8,14 @@ use App\Filament\Resources\CanaisIntegracao\Pages\EditCanalIntegracao;
 use App\Filament\Resources\CanaisIntegracao\Pages\ListCanaisIntegracao;
 use App\Models\CanalIntegracao;
 use App\Models\OpcoesPagamento;
+use App\Models\PedidoExterno;
 use App\Models\User;
 use Database\Seeders\PermissionSeeder;
+use Filament\Actions\ForceDeleteAction;
+use Filament\Actions\ForceDeleteBulkAction;
 use Filament\Actions\Testing\TestAction;
 use Filament\Forms\Components\Select;
+use Filament\Tables\Filters\TrashedFilter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
 use Tests\TestCase;
@@ -217,5 +221,40 @@ class CanalIntegracaoFilamentTest extends TestCase
         preg_match('/<code[^>]*>([A-Za-z0-9]{64})<\/code>/', $corpo, $encontrado);
 
         return $encontrado[1];
+    }
+
+    public function test_apagar_definitivamente_canal_com_pedido_real_avisa_e_nao_apaga(): void
+    {
+        $canal = CanalIntegracao::factory()->create(['nome' => 'AppReal']);
+        PedidoExterno::factory()->doCanal($canal)->create();
+        $canal->delete();
+
+        Livewire::test(EditCanalIntegracao::class, ['record' => $canal->getRouteKey()])
+            ->callAction(ForceDeleteAction::class)
+            ->assertNotified('Este canal tem pedidos reais e não pode ser apagado definitivamente.');
+
+        $this->assertNotNull(CanalIntegracao::withTrashed()->find($canal->id));
+
+        Livewire::test(ListCanaisIntegracao::class)
+            ->filterTable(TrashedFilter::class, false)
+            ->selectTableRecords([$canal->getKey()])
+            ->callAction(TestAction::make(ForceDeleteBulkAction::class)->table()->bulk())
+            ->assertNotified('Nenhum canal foi apagado definitivamente');
+
+        $this->assertNotNull(CanalIntegracao::withTrashed()->find($canal->id));
+    }
+
+    public function test_apagar_definitivamente_canal_so_com_pedidos_de_teste_apaga_os_pedidos(): void
+    {
+        $canal = CanalIntegracao::factory()->emTeste()->create();
+        $pedidoDeTeste = PedidoExterno::factory()->deTeste()->doCanal($canal)->create();
+        $canal->delete();
+
+        Livewire::test(EditCanalIntegracao::class, ['record' => $canal->getRouteKey()])
+            ->callAction(ForceDeleteAction::class)
+            ->assertHasNoErrors();
+
+        $this->assertNull(CanalIntegracao::withTrashed()->find($canal->id));
+        $this->assertModelMissing($pedidoDeTeste);
     }
 }

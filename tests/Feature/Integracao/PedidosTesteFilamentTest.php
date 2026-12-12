@@ -3,6 +3,8 @@
 namespace Tests\Feature\Integracao;
 
 use App\Enums\DirecaoMensagemEnum;
+use App\Enums\EventoIntegracaoEnum;
+use App\Enums\StatusMensagemEnum;
 use App\Filament\Resources\CanaisIntegracao\Pages\EditCanalIntegracao;
 use App\Filament\Resources\CanaisIntegracao\RelationManagers\PedidosTesteRelationManager;
 use App\Filament\Resources\CanaisIntegracao\Schemas\CanalIntegracaoForm;
@@ -16,6 +18,7 @@ use Database\Seeders\PermissionSeeder;
 use Filament\Actions\Testing\TestAction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Spatie\Permission\Models\Permission;
@@ -216,6 +219,46 @@ class PedidosTesteFilamentTest extends TestCase
         $this->assertModelExists($real);
         $this->assertModelExists($deOutroCanal);
         $this->assertModelExists($mensagem);
+    }
+
+    public function test_apagar_remove_os_avisos_pendentes_dos_pedidos_apagados(): void
+    {
+        $teste = $this->pedidoDeTeste(['id_externo' => 'APPX-1']);
+        $outroCanal = CanalIntegracao::factory()->emTeste()->create(['webhook_url' => 'https://app.exemplo.com/webhook']);
+        $this->pedidoDeTeste(['id_externo' => 'APPX-1'], $outroCanal);
+        $real = PedidoExterno::factory()->doCanal($this->canal)->create(['id_externo' => 'APPX-REAL']);
+        $aviso = fn (CanalIntegracao $canal, string $idExterno, array $atributos = []): IntegracaoMensagem => IntegracaoMensagem::factory()
+            ->saida(EventoIntegracaoEnum::PEDIDO_ACEITO)
+            ->create($atributos + [
+                'canal_id' => $canal->id,
+                'payload' => ['evento' => 'pedido.aceito', 'id_evento' => (string) Str::uuid(), 'ocorrido_em' => now()->toIso8601String(), 'dados' => ['pedido_id' => null, 'id_externo' => $idExterno]],
+            ]);
+        $pendenteDoApagado = $aviso($this->canal, 'APPX-1', ['status' => StatusMensagemEnum::PENDENTE, 'tentativas' => 1, 'proxima_tentativa_em' => now()->addMinute()]);
+        $enviadoDoApagado = $aviso($this->canal, 'APPX-1');
+        $pendenteDeOutroCanal = $aviso($outroCanal, 'APPX-1', ['status' => StatusMensagemEnum::PENDENTE]);
+        $pendenteDoReal = $aviso($this->canal, 'APPX-REAL', ['status' => StatusMensagemEnum::PENDENTE, 'pedido_id' => $real->pedido_id]);
+
+        $this->relationManager()
+            ->callAction(TestAction::make('apagarPedidosTeste')->table())
+            ->assertNotified('1 pedido(s) de teste apagado(s)');
+
+        $this->assertModelMissing($teste);
+        $this->assertModelMissing($pendenteDoApagado);
+        $this->assertModelExists($enviadoDoApagado);
+        $this->assertModelExists($pendenteDeOutroCanal);
+        $this->assertModelExists($pendenteDoReal);
+    }
+
+    public function test_chave_da_simulacao_automatica_parte_da_configuracao_atual_do_banco(): void
+    {
+        $tela = $this->relationManager();
+        CanalIntegracao::query()->whereKey($this->canal->id)->update(['configuracoes' => json_encode(['gravada_por_outra_tela' => true])]);
+
+        $tela->callAction(TestAction::make('simulacaoAutomatica')->table());
+
+        $this->canal->refresh();
+        $this->assertFalse($this->canal->configuracoes[CanalIntegracao::CONFIG_SIMULACAO_AUTOMATICA]);
+        $this->assertTrue($this->canal->configuracoes['gravada_por_outra_tela']);
     }
 
     public function test_chave_da_simulacao_automatica_grava_a_configuracao(): void

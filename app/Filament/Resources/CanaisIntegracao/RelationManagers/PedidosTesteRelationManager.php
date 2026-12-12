@@ -22,6 +22,7 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 
 /**
@@ -336,17 +337,37 @@ class PedidosTesteRelationManager extends RelationManager
                 : 'A cada minuto, cada pedido de teste avança um passo sozinho, e o parceiro homologa o ciclo sem alguém clicar.')
             ->modalSubmitActionLabel(fn (): string => $this->canal()->simulacaoAutomaticaLigada() ? 'Desligar' : 'Ligar')
             ->action(function (): void {
-                $canal = $this->canal();
-                $ligar = ! $canal->simulacaoAutomaticaLigada();
-
-                $canal->configuracoes = [...($canal->configuracoes ?? []), CanalIntegracao::CONFIG_SIMULACAO_AUTOMATICA => $ligar];
-                $canal->save();
+                $ligar = $this->alternarSimulacaoAutomatica();
 
                 Notification::make()
                     ->success()
                     ->title($ligar ? 'Simulação automática ligada' : 'Simulação automática desligada')
                     ->send();
             });
+    }
+
+    /**
+     * Liga ou desliga a simulação automática a partir do `configuracoes` atual
+     * do banco (canal travado), e não do carregado na página: outra tela pode
+     * ter mudado outra chave nesse meio tempo.
+     *
+     * @return bool se ficou ligada
+     */
+    private function alternarSimulacaoAutomatica(): bool
+    {
+        $ligar = DB::transaction(function (): bool {
+            $canal = CanalIntegracao::withTrashed()->lockForUpdate()->findOrFail($this->canal()->getKey());
+            $ligar = ! $canal->simulacaoAutomaticaLigada();
+
+            $canal->configuracoes = [...($canal->configuracoes ?? []), CanalIntegracao::CONFIG_SIMULACAO_AUTOMATICA => $ligar];
+            $canal->save();
+
+            return $ligar;
+        });
+
+        $this->canal()->refresh();
+
+        return $ligar;
     }
 
     private function acaoApagarPedidosTeste(): Action
@@ -358,10 +379,10 @@ class PedidosTesteRelationManager extends RelationManager
             ->authorize(fn (): bool => $this->podeEditarCanal())
             ->requiresConfirmation()
             ->modalHeading('Apagar os pedidos de teste deste canal?')
-            ->modalDescription('Apaga todos os pedidos de teste deste canal. Os pedidos reais e as mensagens de integração (para o checklist e a depuração) ficam. O app passa a receber 404 ao consultar os pedidos apagados.')
+            ->modalDescription('Apaga todos os pedidos de teste deste canal e os avisos deles que ainda não saíram. Os pedidos reais e as demais mensagens de integração (para o checklist e a depuração) ficam. O app passa a receber 404 ao consultar os pedidos apagados.')
             ->modalSubmitActionLabel('Apagar')
             ->action(function (): void {
-                $apagados = $this->canal()->pedidosExternos()->teste()->delete();
+                $apagados = $this->canal()->apagarPedidosTeste();
 
                 Notification::make()->success()->title("{$apagados} pedido(s) de teste apagado(s)")->send();
             });

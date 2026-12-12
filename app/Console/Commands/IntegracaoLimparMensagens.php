@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Enums\DirecaoMensagemEnum;
 use App\Enums\EventoIntegracaoEnum;
 use App\Enums\StatusMensagemEnum;
+use App\Models\CanalIntegracao;
 use App\Models\IntegracaoMensagem;
 use Carbon\CarbonInterface;
 use Illuminate\Console\Command;
@@ -17,7 +18,9 @@ use Illuminate\Database\Eloquent\Builder;
  * exceto o evento de teste (`teste.ping`), apagado em qualquer status: um
  * teste que falhou não pede atenção depois de tanto tempo. O
  * pedido de app guarda o próprio `payload_original` em pedidos_externos.
- * Apaga em lotes de LOTE para não segurar a tabela travada.
+ * Mensagens de canal em modo teste ficam, em qualquer idade: o checklist de
+ * homologação (ChecklistHomologacao) é calculado delas. Apaga em lotes de
+ * LOTE para não segurar a tabela travada.
  */
 class IntegracaoLimparMensagens extends Command
 {
@@ -54,6 +57,9 @@ class IntegracaoLimparMensagens extends Command
     {
         return IntegracaoMensagem::query()
             ->where('created_at', '<', $limite)
+            ->where(fn (Builder $query): Builder => $query
+                ->whereNull('canal_id')
+                ->orWhereNotIn('canal_id', CanalIntegracao::query()->where('modo_teste', true)->select('id')))
             ->where(fn (Builder $query): Builder => $query
                 ->where(fn (Builder $saida): Builder => $saida
                     ->where('direcao', DirecaoMensagemEnum::SAIDA->value)

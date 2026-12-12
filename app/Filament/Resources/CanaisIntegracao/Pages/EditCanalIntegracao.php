@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\CanaisIntegracao\Pages;
 
+use App\Exceptions\CanalComPedidosReaisException;
 use App\Filament\Resources\CanaisIntegracao\CanalIntegracaoResource;
 use App\Filament\Resources\CanaisIntegracao\Schemas\CanalIntegracaoForm;
 use App\Filament\Resources\CanaisIntegracao\Support\CriarFormaDoCanalAction;
@@ -34,7 +35,13 @@ class EditCanalIntegracao extends EditRecord
             EnviarEventoTesteAction::make(),
             DeleteAction::make(),
             RestoreAction::make(),
-            ForceDeleteAction::make(),
+            ForceDeleteAction::make()
+                ->before(function (ForceDeleteAction $action, CanalIntegracao $record): void {
+                    if ($record->temPedidosReais()) {
+                        Notification::make()->danger()->title(CanalComPedidosReaisException::MENSAGEM)->send();
+                        $action->cancel();
+                    }
+                }),
         ];
     }
 

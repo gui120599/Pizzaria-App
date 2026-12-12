@@ -95,4 +95,24 @@ class LimparMensagensIntegracaoCommandTest extends TestCase
         $this->assertModelExists($testeFalhouRecente);
         $this->assertModelExists($avisoFalhouAntigo);
     }
+
+    public function test_mensagens_de_canal_em_modo_teste_ficam_porque_o_checklist_usa(): void
+    {
+        $antiga = now()->subDays(91);
+        $deHomologacao = CanalIntegracao::factory()->emTeste()->create();
+        $doTeste = IntegracaoMensagem::factory()->state(['canal_id' => $deHomologacao->id, 'created_at' => $antiga]);
+        $consultaDaLoja = $doTeste->create();
+        $pingEntregue = $doTeste->saida(EventoIntegracaoEnum::TESTE_PING)->create();
+        $retiradoEntregue = $doTeste->saida(EventoIntegracaoEnum::PEDIDO_RETIRADO)->create();
+        $deProducao = IntegracaoMensagem::factory()->create(['canal_id' => $this->canal->id, 'created_at' => $antiga]);
+
+        $this->artisan('integracao:limpar-mensagens')
+            ->expectsOutputToContain('1 mensagem(ns) de integração apagada(s)')
+            ->assertSuccessful();
+
+        $this->assertModelExists($consultaDaLoja);
+        $this->assertModelExists($pingEntregue);
+        $this->assertModelExists($retiradoEntregue);
+        $this->assertModelMissing($deProducao);
+    }
 }

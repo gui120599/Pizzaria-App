@@ -3,6 +3,9 @@
 namespace App\Models;
 
 use App\Enums\ConectorCanalEnum;
+use App\Enums\DirecaoMensagemEnum;
+use App\Enums\StatusMensagemEnum;
+use App\Exceptions\CanalComPedidosReaisException;
 use Database\Factories\CanalIntegracaoFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -10,6 +13,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
@@ -72,6 +76,14 @@ class CanalIntegracao extends Model
                 $canal->slug = self::slugDisponivel((string) $canal->nome);
             }
         });
+
+        static::forceDeleting(function (self $canal): void {
+            if ($canal->temPedidosReais()) {
+                throw CanalComPedidosReaisException::make();
+            }
+
+            $canal->apagarPedidosTeste();
+        });
     }
 
     /**
@@ -111,6 +123,41 @@ class CanalIntegracao extends Model
     public function pedidosExternos(): HasMany
     {
         return $this->hasMany(PedidoExterno::class, 'canal_id');
+    }
+
+    /**
+     * Se o canal recebeu algum pedido real (fora do modo teste). Canal assim
+     * não pode ser apagado definitivamente (`pedidos_externos.canal_id` não
+     * tem cascade, e o pedido do app é histórico da operação).
+     */
+    public function temPedidosReais(): bool
+    {
+        return $this->pedidosExternos()->reais()->exists();
+    }
+
+    /**
+     * Apaga os pedidos de teste do canal (D46, "Apagar pedidos de teste") e os
+     * avisos `pedido.*` deles ainda pendentes no outbox, que senão sairiam
+     * depois, falando de um pedido que o GET já responde 404. Os avisos já
+     * enviados ou que falharam ficam, para o checklist e a depuração.
+     *
+     * @return int quantos pedidos de teste foram apagados
+     */
+    public function apagarPedidosTeste(): int
+    {
+        return DB::transaction(function (): int {
+            $idsExternos = $this->pedidosExternos()->teste()->pluck('id_externo')->map(fn (mixed $id): string => (string) $id)->all();
+
+            foreach (array_chunk($idsExternos, 500) as $lote) {
+                IntegracaoMensagem::query()
+                    ->where('direcao', DirecaoMensagemEnum::SAIDA->value)
+                    ->where('status', StatusMensagemEnum::PENDENTE->value)
+                    ->doMesmoPedidoDeTeste($this->id, $lote)
+                    ->delete();
+            }
+
+            return $this->pedidosExternos()->teste()->delete();
+        });
     }
 
     /**
