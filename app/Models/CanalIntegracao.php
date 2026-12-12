@@ -44,6 +44,9 @@ class CanalIntegracao extends Model
 
     protected $hidden = ['token_hash', 'webhook_segredo'];
 
+    /** Chave em `configuracoes` do avanço automático dos pedidos de teste (D47). */
+    public const CONFIG_SIMULACAO_AUTOMATICA = 'simulacao_automatica';
+
     protected function casts(): array
     {
         return [
@@ -98,6 +101,26 @@ class CanalIntegracao extends Model
     public function mensagens(): HasMany
     {
         return $this->hasMany(IntegracaoMensagem::class, 'canal_id');
+    }
+
+    /**
+     * Registros dos pedidos recebidos pelo canal (reais e de teste).
+     *
+     * @return HasMany<PedidoExterno, $this>
+     */
+    public function pedidosExternos(): HasMany
+    {
+        return $this->hasMany(PedidoExterno::class, 'canal_id');
+    }
+
+    /**
+     * Se o avanço automático dos pedidos de teste está ligado (D47). Ligado
+     * quando a chave não existe em `configuracoes`: canal de teste já nasce
+     * com a simulação, e o parceiro homologa o ciclo sem alguém clicar.
+     */
+    public function simulacaoAutomaticaLigada(): bool
+    {
+        return (bool) ($this->configuracoes[self::CONFIG_SIMULACAO_AUTOMATICA] ?? true);
     }
 
     /** @return BelongsTo<OpcoesPagamento, $this> */

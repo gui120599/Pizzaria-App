@@ -60,6 +60,22 @@ class StatusExternoPedido
         };
     }
 
+    /** Rótulo em pt-BR do status do contrato (simulador de pedidos de teste). */
+    public static function rotulo(string $status): string
+    {
+        return match ($status) {
+            self::AGUARDANDO_ACEITE => 'Aguardando aceite',
+            self::ACEITO => 'Aceito',
+            self::EM_PREPARO => 'Em preparo',
+            self::PRONTO => 'Pronto',
+            self::RETIRADO => 'Retirado',
+            self::CONCLUIDO => 'Concluído',
+            self::RECUSADO => 'Recusado',
+            self::CANCELADO => 'Cancelado',
+            default => $status,
+        };
+    }
+
     private static function appPediuCancelamento(Pedido $pedido, ?PedidoExterno $pedidoExterno): bool
     {
         return ($pedidoExterno ?? $pedido->pedidoExterno)?->cancelamento_solicitado_em !== null;

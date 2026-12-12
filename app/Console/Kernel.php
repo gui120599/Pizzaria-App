@@ -208,6 +208,15 @@ class Kernel extends ConsoleKernel
             ->onOneServer()
             ->runInBackground();
 
+        // Integração apps: avanço automático dos pedidos de teste (D47), um
+        // passo por minuto em cada pedido dos canais em modo teste com a
+        // simulação automática ligada. Só mexe em pedidos de teste.
+        $schedule->command('integracao:simular-pedidos-teste')
+            ->everyMinute()
+            ->withoutOverlapping(5)
+            ->onOneServer()
+            ->runInBackground();
+
         // Integração apps: retenção de integracao_mensagens (D44). Apaga com
         // mais de 90 dias as saídas enviadas e as entradas recebidas ou
         // rejeitadas; pendente e falhou ficam.
