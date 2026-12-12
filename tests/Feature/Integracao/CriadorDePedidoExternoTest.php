@@ -274,6 +274,11 @@ class CriadorDePedidoExternoTest extends TestCase
         app(PedidoStatusService::class)->confirmar($pedido);
 
         $this->assertSame(2, ProducaoItem::count());
+        $this->assertSame(
+            ["{$this->canal->nome} #{$pedido->id} — Maria"],
+            ProducaoItem::pluck('referencia')->unique()->values()->all(),
+            'A cozinha vê o nome do canal, e não "Retirada".',
+        );
     }
 
     private function relampagoPara(Produto $produto): void

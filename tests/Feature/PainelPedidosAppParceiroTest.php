@@ -225,6 +225,38 @@ class PainelPedidosAppParceiroTest extends TestCase
             ->assertDontSee('Tempo estimado:');
     }
 
+    public function test_card_do_app_mostra_entrega_pelo_app_sem_s_ope_nem_link_de_acompanhamento(): void
+    {
+        $this->pedidoDoApp();
+
+        Livewire::test(PainelPedidos::class)
+            ->assertSee('Entrega pelo app')
+            ->assertDontSee('S/OPE')
+            ->assertDontSee('Copiar link de acompanhamento');
+    }
+
+    public function test_card_de_pedido_comum_continua_com_link_de_acompanhamento(): void
+    {
+        $this->pedidoDoApp()->forceFill(['pedido_origem' => PedidoOrigemEnum::CARDAPIO])->save();
+
+        Livewire::test(PainelPedidos::class)
+            ->assertSee('Copiar link de acompanhamento')
+            ->assertDontSee('Entrega pelo app');
+    }
+
+    public function test_comanda_impressa_do_app_mostra_entrega_pelo_app_e_o_canal_sem_endereco(): void
+    {
+        $this->withoutVite();
+        $pedido = $this->pedidoDoApp();
+
+        $this->get($pedido->linkImpressao())
+            ->assertOk()
+            ->assertSee('Entrega pelo app (AppX)')
+            ->assertSee('(64) 99999-0000')
+            ->assertDontSee('S/OPE')
+            ->assertDontSee('Entregar em:');
+    }
+
     public function test_beep_repete_a_cada_poll_so_depois_do_limite_de_aceite_do_canal(): void
     {
         $this->pedidoDoApp();

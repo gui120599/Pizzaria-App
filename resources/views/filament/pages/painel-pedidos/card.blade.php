@@ -79,7 +79,7 @@
             @endif
 
             <div class="truncate text-xs text-gray-500 dark:text-gray-400">
-                {{ $pedido->opcaoEntrega->opcaoentrega_nome }}
+                {{ $pedido->rotuloEntrega() }}
                 @if ($pedido->pedido_cliente_id)
                     &middot; {{ $pedido->cliente->cliente_nome }}
                     @if ($pedido->cliente->cliente_celular)
@@ -269,13 +269,16 @@
                     Imprimir pedido
                 </a>
 
-                <button
-                    type="button"
-                    x-on:click="open = false; {{ PedidoStatusActions::jsCopiarLink($pedido->linkAcompanhamento()) }}"
-                    class="block w-full px-3 py-2 text-left text-xs text-gray-700 hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-white/5"
-                >
-                    Copiar link de acompanhamento
-                </button>
+                {{-- O link de acompanhamento é do cardápio: o cliente do app acompanha pelo app. --}}
+                @unless ($externo)
+                    <button
+                        type="button"
+                        x-on:click="open = false; {{ PedidoStatusActions::jsCopiarLink($pedido->linkAcompanhamento()) }}"
+                        class="block w-full px-3 py-2 text-left text-xs text-gray-700 hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-white/5"
+                    >
+                        Copiar link de acompanhamento
+                    </button>
+                @endunless
 
                 <a
                     href="{{ \App\Filament\Pages\AtenderPedido::getUrl(['pedido' => $pedido->id]) }}"

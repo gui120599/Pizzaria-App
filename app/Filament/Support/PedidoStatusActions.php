@@ -251,7 +251,8 @@ class PedidoStatusActions
 
     /**
      * Copia o link público de acompanhamento (o mesmo que o cardápio manda ao
-     * cliente) para o atendente colar no WhatsApp.
+     * cliente) para o atendente colar no WhatsApp. Escondido no pedido de app
+     * de delivery: o cliente acompanha pelo app.
      */
     public static function copiarLinkAcompanhamento(): Action
     {
@@ -259,6 +260,7 @@ class PedidoStatusActions
             ->label('Copiar link de acompanhamento')
             ->icon(Heroicon::OutlinedLink)
             ->color('gray')
+            ->hidden(fn (?Pedido $record): bool => (bool) $record?->ehDeAppParceiro())
             ->alpineClickHandler(fn (?Pedido $record): string => self::jsCopiarLink($record?->linkAcompanhamento() ?? ''));
     }
 

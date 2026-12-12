@@ -545,11 +545,21 @@ class RoteadorProducao
             ->exists();
     }
 
-    /** "Mesa 7", "Delivery #1234 — João", "Retirada #88 — Ana". */
+    /**
+     * "Mesa 7", "Delivery #1234 — João", "Retirada #88 — Ana". O pedido de app
+     * de delivery (fluxo de retirada, D16) leva o nome do canal: "AppX #90 — Maria".
+     */
     private function referencia(Pedido $pedido): string
     {
         $pedido->loadMissing(['sessaoMesa.mesa', 'cliente', 'opcaoEntrega']);
         $cliente = $pedido->pedido_cliente_id ? Str::limit((string) $pedido->cliente->cliente_nome, 30, '') : null;
+
+        if ($pedido->ehDeAppParceiro()) {
+            $pedido->loadMissing(['pedidoExterno.canal' => fn ($canal) => $canal->withTrashed()]);
+            $canal = $pedido->pedidoExterno?->canal?->nome ?? 'App de delivery';
+
+            return Str::limit("{$canal} #{$pedido->id}".($cliente ? " — {$cliente}" : ''), 80, '');
+        }
 
         $mesa = (string) ($pedido->sessaoMesa?->mesa?->mesa_nome ?? '?');
 

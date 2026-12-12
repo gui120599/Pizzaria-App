@@ -231,6 +231,20 @@ class Pedido extends Model
     }
 
     /**
+     * Forma de entrega para tela e comanda. O pedido de app não tem opção de
+     * entrega (D16) e o withDefault de opcaoEntrega mostraria "S/OPE": a
+     * entrega é feita pelo app.
+     */
+    public function rotuloEntrega(): string
+    {
+        if ($this->ehDeAppParceiro()) {
+            return 'Entrega pelo app';
+        }
+
+        return (string) $this->opcaoEntrega->opcaoentrega_nome;
+    }
+
+    /**
      * Por que o pedido de app não pode ser alterado, com o nome do app (pt-BR,
      * para aviso de tela e mensagem de erro).
      */
