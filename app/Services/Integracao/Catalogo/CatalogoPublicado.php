@@ -39,6 +39,19 @@ class CatalogoPublicado
         });
     }
 
+    /**
+     * Remonta o catálogo agora e deixa o resultado no cache: é o que o
+     * VigiaDoCanal usa para comparar a versão com a última avisada ao app.
+     *
+     * @return array{versao: string, gerado_em: string, catalogo: array<string, mixed>}
+     */
+    public function atualizar(CanalIntegracao $canal): array
+    {
+        $this->esquecer($canal);
+
+        return $this->para($canal);
+    }
+
     /** Descarta o catálogo em cache do canal; a próxima consulta remonta. */
     public function esquecer(CanalIntegracao $canal): void
     {

@@ -198,6 +198,16 @@ class Kernel extends ConsoleKernel
             ->onOneServer()
             ->runInBackground();
 
+        // Integração apps: compara o catálogo e a situação da loja de cada
+        // canal com o último aviso e publica catalogo.atualizado e
+        // loja.aberta/loja.fechada quando mudou (D38). É também o que avisa a
+        // abertura e o fechamento pelo horário e o fim de uma pausa dos apps.
+        $schedule->command('integracao:avisar-mudancas')
+            ->everyMinute()
+            ->withoutOverlapping(5)
+            ->onOneServer()
+            ->runInBackground();
+
         // Push do salão (PIZZARIA_PUSH_ATIVO): repete avisos pendentes, reenvia
         // falhas transitórias e limpa o histórico. Sem este cron o primeiro
         // aviso funciona, mas não há repetição nem reenvio.
