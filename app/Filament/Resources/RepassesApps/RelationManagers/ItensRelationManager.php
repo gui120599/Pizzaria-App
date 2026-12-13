@@ -40,6 +40,13 @@ class ItensRelationManager extends RelationManager
 
     protected static ?string $pluralModelLabel = 'linhas';
 
+    /**
+     * Carregado junto com a página: as ações do cabeçalho disparam
+     * AcoesRepasse::EVENTO, e um relation manager ainda não carregado (lazy)
+     * respondia 500 por acessar a tabela antes de ela existir.
+     */
+    protected static bool $isLazy = false;
+
     public static function canViewForRecord(Model $ownerRecord, string $pageClass): bool
     {
         return Gate::allows('view', $ownerRecord);

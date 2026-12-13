@@ -99,12 +99,14 @@ class AReceberApps extends Page implements HasTable
                     ->money('BRL')
                     ->color(fn (float $state): ?string => $state > 0 ? 'danger' : null)
                     ->description(fn (CanalIntegracao $record): ?string => self::descricaoAtraso($this->linha($record)))
+                    ->wrap()
                     ->alignEnd(),
 
                 TextColumn::make('ultimo_repasse')
                     ->label('Último repasse')
                     ->state(fn (CanalIntegracao $record): ?string => $this->linha($record)?->ultimoRepasse?->format('d/m/Y'))
-                    ->placeholder('Nenhum'),
+                    ->placeholder('Nenhum')
+                    ->toggleable(isToggledHiddenByDefault: true),
 
                 TextColumn::make('saldo_a_receber')
                     ->label('Saldo "A receber"')
@@ -127,6 +129,8 @@ class AReceberApps extends Page implements HasTable
                 Action::make('novoRepasse')
                     ->label('Novo repasse')
                     ->icon(Heroicon::OutlinedPlus)
+                    ->iconButton()
+                    ->tooltip('Novo repasse')
                     ->url(fn (CanalIntegracao $record): string => IntegracaoRepasseResource::getUrl('create', ['canal' => $record->id]))
                     ->visible(fn (): bool => IntegracaoRepasseResource::canCreate()),
             ])
