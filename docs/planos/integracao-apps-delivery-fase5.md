@@ -3,7 +3,7 @@
 > **Desenho:** `docs/specs/2026-12-11-integracao-apps-delivery-design.md` (§2 não-metas, §3 Opção C, §6 camada de conectores, §10 item 5).
 > **Base:** Fases 1 a 4 concluídas (`docs/planos/integracao-apps-delivery-fase1.md` a `-fase4.md`). A API própria recebe pedidos, o painel opera, o ERP avisa o app por webhook e a homologação é feita em modo teste.
 > **Branch:** `feature/integracao-apps-delivery`.
-> **Status:** aprovado pelo Guilherme em 12/12/2026 ("Aprovo assim"): **5A em execução**; 5B planejada, aguardando um app do padrão e acesso à sandbox. Pergunta 1 sem resposta: seguem os dois modos da D58.
+> **Status:** aprovado pelo Guilherme em 12/12/2026 ("Aprovo assim"): **5A concluída em 13/12/2026** (seção 7), sem push e sem merge; 5B planejada, aguardando um app do padrão e acesso à sandbox. Pergunta 1 sem resposta: seguem os dois modos da D58.
 >
 > **A Fase 5 tem duas partes independentes, com valor e risco diferentes:**
 > - **5A, Conciliação dos repasses:** conferir o que cada app repassa (comissão, taxas, líquido, data) contra o que foi vendido, e lançar comissão e transferência no financeiro. Vale para os apps locais assim que entrarem em produção.
@@ -191,4 +191,35 @@ Os dois primeiros ficam para quando o volume justificar.
 - **Open Delivery:** a especificação tem inconsistências (F8) e não tem preço de pizza de vários sabores (D69). Mitigação: sandbox antes de qualquer produção.
 
 ## 7. Resultado da execução
-*(preencher ao concluir)*
+
+### 5A: Conciliação dos repasses (concluída em 13/12/2026)
+
+**Commits** (depois da aprovação `257098429`):
+
+| Commit | Conteúdo |
+|---|---|
+| `d7b0fcf51` | Tarefa 1: 4 migrations, models, enums e `PrevisaoRepasse` (comissão em centavos; data prevista por prazo, por dia da semana ou pelos dois) |
+| `b132b269d` | Tarefa 2: `MontadorRepasse` (totais e planilha CSV/XLSX), `LeitorPlanilhaRepasse`, `ConfirmacaoRepasse` (comissão e taxas, ajustes, transferência e estorno); `lancamentos.integracao_repasse_id` |
+| `64bb08ba4` | Tarefa 3: Resource "Repasses dos apps" (wizard, conferência, Tratar, Confirmar, Estornar), quadro "A receber dos apps", `integracao:avisar-repasses-atrasados` (08:30), policy e permissões para Admin e Gerente (não existe papel Financeiro); salvar o canal não apaga mais as outras chaves de `configuracoes` |
+| `8b66743d9` | QA: receita em dobro. Situação `ja_repassado` (exige justificativa para virar ajuste) e repasse sem pedido do ERP bloqueado |
+| `2a9ee44a0` | Revisão: saldo exato em centavos (arredondamento de até R$ 0,01 vira ajuste automático, soma sem tolerância, venda recalculada no lock), parser recusa "1.234" ambíguo, crédito futuro bloqueado |
+| `df1f9fb9e` | Revisão: planilha órfã, exclusão de confirmado travada no model, plano apagado vira pendência, limite de 5.000 linhas, estorno da contabilização bloqueado com repasse confirmado, aviso só marca depois de enviar |
+| `832bb796b` | QA: linha "Total" ignorada, rascunho do mesmo período não é sobrescrito, textos, menu "Tratar" e pendentes listados |
+| `f5d87ad28` | Manual da gerência: seção 10 "Repasses dos apps" (29 páginas, 12 capturas novas) |
+| `d4a61e6e8` | Linhas do repasse sem carregamento tardio (500 ao usar ação antes de rolar) e quadro sem rolagem lateral |
+
+**QA no navegador** (banco de cópia, canal AppX com 12% + R$ 0,99 e prazo de 7 dias, fechamento de caixa real contabilizado):
+- antes da contabilização, a confirmação lista a sessão pendente e não lança nada;
+- repasse por totais confirmado e estornado: títulos, transferência, `repasse_id` e saldos batem centavo por centavo, e voltam exatamente no estorno;
+- repasse por planilha (CSV `;`, formato brasileiro, BOM, Windows-1252 e XLSX) com divergente, não encontrado e cancelado cobrado, tratados e confirmados;
+- aviso de atraso no sino, sem repetir; console sem erros;
+- depois das correções, o rascunho com linhas já repassadas e o repasse sem pedidos são bloqueados.
+
+**Revisão** (`laravel-reviewer`): nenhum lançamento duplicado, estorno parcial, sinal trocado ou falha de lock. Achados: 2 importantes (deriva de centavos e parser ambíguo) e 6 menores, todos corrigidos com teste.
+
+**Testes:** `tests/Feature/Integracao` com 453 testes; bateria ampla (integração, painel, atendimento, vendas, Stone, cortesia, fechamento, contabilização, movimentação, lançamentos, liquidação, contratos, prazos, débitos e extrato) com **1.297 testes OK**.
+
+**Deploy da 5A:** `migrate` (8 migrations, incluindo o seed das permissões), `config:cache` e reinício do PHP; o cron já roda o aviso. Em cada canal: seção "Repasse" e a forma do canal com a conta "A receber – <app>" e o plano de receita.
+
+### 5B: Conector Open Delivery
+Não iniciada (aguarda app do padrão e acesso à sandbox).
