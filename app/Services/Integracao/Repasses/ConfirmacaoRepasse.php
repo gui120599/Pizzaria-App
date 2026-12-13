@@ -17,6 +17,8 @@ use App\Models\Lancamento;
 use App\Models\LancamentoPagamento;
 use App\Models\MovimentacaoFinanceira;
 use App\Models\PedidoExterno;
+use App\Models\PlanoDespesa;
+use App\Models\PlanoReceita;
 use App\Models\SessaoCaixa;
 use App\Models\User;
 use App\Services\Financeiro\ContabilizacaoFechamentoService;
@@ -363,14 +365,20 @@ class ConfirmacaoRepasse
 
         if ($comissao + $taxas > 0 && $canal->plano_despesa_comissao_id === null) {
             $bloqueios[] = "Configure o plano de despesa da comissão no canal {$canal->nome}: a comissão e as taxas do app viram despesa.";
+        } elseif ($comissao + $taxas > 0 && ! PlanoDespesa::query()->whereKey($canal->plano_despesa_comissao_id)->exists()) {
+            $bloqueios[] = "O plano de despesa da comissão do canal {$canal->nome} foi excluído: escolha outro na seção Repasse do canal.";
         }
 
         if ($contra > 0 && $canal->planoDespesaAjusteRepasseId() === null) {
             $bloqueios[] = "O ajuste contra vira despesa, mas o canal {$canal->nome} não tem plano de despesa da comissão: configure-o no canal.";
+        } elseif ($contra > 0 && ! PlanoDespesa::query()->whereKey($canal->planoDespesaAjusteRepasseId())->exists()) {
+            $bloqueios[] = "O plano de despesa dos ajustes contra do canal {$canal->nome} foi excluído: escolha outro na seção Repasse do canal.";
         }
 
         if ($aFavor > 0 && $canal->planoReceitaAjusteRepasseId() === null) {
             $bloqueios[] = 'O ajuste a favor vira receita, mas a forma de pagamento do canal está sem plano de receita: configure o plano de receita da forma.';
+        } elseif ($aFavor > 0 && ! PlanoReceita::query()->whereKey($canal->planoReceitaAjusteRepasseId())->exists()) {
+            $bloqueios[] = "O plano de receita dos ajustes a favor do canal {$canal->nome} foi excluído: escolha outro na seção Repasse do canal (ou na forma de pagamento do canal).";
         }
 
         if ($comissao < 0 || $taxas < 0) {

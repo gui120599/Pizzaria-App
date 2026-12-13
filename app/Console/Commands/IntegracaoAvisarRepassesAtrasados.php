@@ -13,7 +13,9 @@ use Illuminate\Support\Facades\Notification;
  * Avisa os gestores (os mesmos dos outros avisos da integração) quando um
  * canal de produção tem pedidos sem repasse há mais de TOLERANCIA_DIAS dias
  * além da data prevista pelas condições do canal (D61). Uma notificação por
- * canal por dia (dedupe por cache). Canal em modo teste e canal sem prazo
+ * canal por dia (dedupe por cache, marcado só depois do envio: se o envio
+ * falhar, a próxima execução tenta de novo). Sem gestores, não envia nem
+ * marca. Canal em modo teste e canal sem prazo
  * nem dia de repasse ficam de fora (QuadroAReceberApps::atrasadosAlemDe).
  */
 class IntegracaoAvisarRepassesAtrasados extends Command
@@ -35,10 +37,19 @@ class IntegracaoAvisarRepassesAtrasados extends Command
         }
 
         $gestores = ProducaoService::gestores();
+
+        if ($gestores->isEmpty()) {
+            $this->warn('Há canal com repasse atrasado, mas nenhum gestor para avisar.');
+
+            return self::SUCCESS;
+        }
+
         $avisados = 0;
 
         foreach ($atrasados as $canalId => $linha) {
-            if (! Cache::add("integracao:repasse-atrasado-avisado:{$canalId}:".today()->toDateString(), true, now()->addDay())) {
+            $chave = "integracao:repasse-atrasado-avisado:{$canalId}:".today()->toDateString();
+
+            if (Cache::has($chave)) {
                 continue;
             }
 
@@ -49,6 +60,7 @@ class IntegracaoAvisarRepassesAtrasados extends Command
                 $linha['dias_atraso_maximo'],
                 self::TOLERANCIA_DIAS,
             ));
+            Cache::add($chave, true, now()->addDay());
             $avisados++;
         }
 

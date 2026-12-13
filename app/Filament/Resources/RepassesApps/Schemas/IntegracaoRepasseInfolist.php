@@ -174,16 +174,20 @@ class IntegracaoRepasseInfolist
     /** A conta da D60 com os valores do repasse: bruto − comissão − taxas + ajustes × líquido. */
     public static function soma(IntegracaoRepasse $repasse): string
     {
-        $soma = round((float) $repasse->valor_bruto - (float) $repasse->valor_comissao - (float) $repasse->valor_taxas + (float) $repasse->valor_ajustes, 2);
-        $liquido = round((float) $repasse->valor_liquido, 2);
-        $fecha = abs($soma - $liquido) <= 0.01;
+        $soma = self::centavos($repasse->valor_bruto) - self::centavos($repasse->valor_comissao) - self::centavos($repasse->valor_taxas) + self::centavos($repasse->valor_ajustes);
+        $liquido = self::centavos($repasse->valor_liquido);
 
         return sprintf(
             'Bruto − comissão − taxas ± ajustes = R$ %s; líquido R$ %s (%s).',
-            self::moeda($soma),
-            self::moeda($liquido),
-            $fecha ? 'fecha' : 'não fecha',
+            self::moeda($soma / 100),
+            self::moeda($liquido / 100),
+            $soma === $liquido ? 'fecha' : 'não fecha',
         );
+    }
+
+    private static function centavos(mixed $valor): int
+    {
+        return (int) round((float) $valor * 100);
     }
 
     /** A transferência da "A receber" para a conta de destino, e se foi estornada. */

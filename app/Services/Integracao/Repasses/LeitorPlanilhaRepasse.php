@@ -30,6 +30,7 @@ use Throwable;
  *   separador só seguido de exatamente 3 dígitos ("1.234" ou "1,234", milhar
  *   ou centavos?) e mais de 2 casas decimais.
  * - **Linhas:** linha sem `id_externo` é ignorada (linha de total, em branco).
+ *   Mais de MAXIMO_LINHAS linhas de pedido é erro (divida o extrato).
  *   Linhas com o mesmo `id_externo` são somadas numa só (o app pode mandar a
  *   venda e um acerto do mesmo pedido em linhas separadas). Comissão vazia
  *   vale zero; bruto ou líquido vazio é erro.
@@ -38,6 +39,12 @@ use Throwable;
  */
 class LeitorPlanilhaRepasse
 {
+    /** Linhas de pedido aceitas numa planilha (um repasse grande se divide por período). */
+    public const MAXIMO_LINHAS = 5000;
+
+    /** Bytes lidos do começo do CSV para achar o separador e a codificação. */
+    private const AMOSTRA_BYTES = 65536;
+
     private const CAMPOS_ROTULOS = [
         'id_externo' => 'id do pedido',
         'bruto' => 'bruto',
@@ -182,7 +189,7 @@ class LeitorPlanilhaRepasse
         }
 
         if (in_array($extensao, ['csv', 'txt'], true)) {
-            $amostra = (string) file_get_contents($caminho, length: 65536);
+            $amostra = self::semCaractereCortado((string) file_get_contents($caminho, length: self::AMOSTRA_BYTES));
             $opcoes = new OpcoesCsv;
             $opcoes->SHOULD_PRESERVE_EMPTY_ROWS = true;
             $opcoes->FIELD_DELIMITER = $this->separador($amostra);
@@ -192,6 +199,35 @@ class LeitorPlanilhaRepasse
         }
 
         throw new RepasseAppException('Formato de planilha não aceito: envie um arquivo CSV ou XLSX.');
+    }
+
+    /**
+     * Tira do fim da amostra a sequência UTF-8 cortada no meio (a amostra
+     * para num número fixo de bytes), para um arquivo UTF-8 válido não ser
+     * lido como Windows-1252.
+     */
+    public static function semCaractereCortado(string $amostra): string
+    {
+        $tamanho = strlen($amostra);
+
+        for ($voltar = 1; $voltar <= min(4, $tamanho); $voltar++) {
+            $byte = ord($amostra[$tamanho - $voltar]);
+
+            if (($byte & 0xC0) === 0x80) {
+                continue;
+            }
+
+            $esperado = match (true) {
+                $byte >= 0xF0 => 4,
+                $byte >= 0xE0 => 3,
+                $byte >= 0xC0 => 2,
+                default => 1,
+            };
+
+            return $esperado > $voltar ? substr($amostra, 0, $tamanho - $voltar) : $amostra;
+        }
+
+        return $amostra;
     }
 
     /**
@@ -218,6 +254,7 @@ class LeitorPlanilhaRepasse
         $indices = null;
         $primeiraLinha = null;
         $linhas = [];
+        $linhasDePedido = 0;
 
         foreach ($leitor->getSheetIterator() as $planilha) {
             foreach ($planilha->getRowIterator() as $numero => $linha) {
@@ -241,6 +278,13 @@ class LeitorPlanilhaRepasse
 
                 if ($idExterno === '') {
                     continue;
+                }
+
+                if (++$linhasDePedido > self::MAXIMO_LINHAS) {
+                    throw new RepasseAppException(sprintf(
+                        'A planilha tem mais de %s linhas de pedido: divida o extrato em repasses menores (por período).',
+                        number_format(self::MAXIMO_LINHAS, 0, ',', '.'),
+                    ));
                 }
 
                 $bruto = $this->valor($valores, $indices, 'bruto', $numero, obrigatorio: true);

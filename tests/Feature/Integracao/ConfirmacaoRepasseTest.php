@@ -19,10 +19,12 @@ use App\Models\MovimentacaoFinanceira;
 use App\Models\PedidoExterno;
 use App\Models\PlanoDespesa;
 use App\Models\PlanoReceita;
+use App\Services\Financeiro\ContabilizacaoFechamentoService;
 use App\Services\Integracao\Pedidos\StatusExternoPedido;
 use App\Services\Integracao\Repasses\ConfirmacaoRepasse;
 use App\Services\Integracao\Repasses\MontadorRepasse;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Validation\ValidationException;
 use Tests\Support\CenarioRepasseApp;
 use Tests\TestCase;
 
@@ -391,6 +393,93 @@ class ConfirmacaoRepasseTest extends TestCase
             $this->repassePorTotais(liquido: 132.00),
             'A soma não fecha: bruto R$ 150,00 − comissão R$ 18,00 − taxas R$ 2,00 + ajustes R$ 0,00 = R$ 130,00, mas o líquido informado é R$ 132,00.',
         );
+    }
+
+    public function test_conta_de_destino_igual_a_conta_a_receber_bloqueia(): void
+    {
+        $repasse = $this->repassePorTotais();
+        $this->montador->informarCredito($repasse, today(), $this->contaAReceber);
+
+        $this->assertBloqueia($repasse, 'A conta de destino não pode ser a própria conta a receber do app.');
+    }
+
+    public function test_plano_configurado_e_excluido_vira_pendencia_e_nao_erro(): void
+    {
+        $planoAjuste = PlanoReceita::create(['nome' => 'Ajustes de apps']);
+        $this->canal->update(['configuracoes' => [CanalIntegracao::CONFIG_PLANO_RECEITA_AJUSTE => $planoAjuste->id]]);
+        $repasse = $this->repassePorTotais(bruto: 160.00, comissao: 19.20, taxas: 0, liquido: 140.80);
+        $this->montador->tratar($this->linha($repasse, IntegracaoRepasseItem::ID_DIFERENCA_TOTAL), 'ajuste');
+        $planoAjuste->forceDelete();
+        $this->planoComissao->delete();
+
+        $this->assertBloqueia($repasse, 'O plano de receita dos ajustes a favor do canal AppX foi excluído');
+        $this->assertBloqueia($repasse, 'O plano de despesa da comissão do canal AppX foi excluído');
+    }
+
+    public function test_estorno_que_falha_no_meio_nao_deixa_nada_pela_metade(): void
+    {
+        $repasse = $this->repassePorTotais(bruto: 160.00, comissao: 19.20, taxas: 0, liquido: 140.80);
+        $this->montador->tratar($this->linha($repasse, IntegracaoRepasseItem::ID_DIFERENCA_TOTAL), 'ajuste');
+        $this->confirmacao->confirmar($repasse, $this->usuario);
+        Lancamento::updating(function (Lancamento $lancamento): void {
+            if ($lancamento->status === StatusLancamento::Cancelado) {
+                throw new \RuntimeException('Falha simulada no meio do estorno.');
+            }
+        });
+
+        try {
+            $this->confirmacao->estornar($repasse, $this->usuario, 'Extrato digitado errado');
+            $this->fail('O estorno não falhou.');
+        } catch (\RuntimeException $erro) {
+            $this->assertSame('Falha simulada no meio do estorno.', $erro->getMessage());
+        }
+
+        $repasse->refresh();
+        $this->assertSame(StatusRepasseApp::CONFIRMADO, $repasse->status);
+        $this->assertSame(30.0, $this->saldo($this->contaAReceber));
+        $this->assertSame(140.8, $this->saldo($this->banco));
+        $this->assertSame(0, MovimentacaoFinanceira::whereNotNull('estorno_de_id')->count());
+        $this->assertTrue($repasse->lancamentos->every(fn (Lancamento $lancamento): bool => $lancamento->status === StatusLancamento::Pago && $lancamento->pagamentos()->exists()));
+        $this->assertSame(2, PedidoExterno::where('repasse_id', $repasse->id)->count());
+    }
+
+    public function test_sessao_com_pedido_em_repasse_confirmado_nao_estorna_a_contabilizacao(): void
+    {
+        $repasse = $this->repassePorTotais();
+        $this->confirmacao->confirmar($repasse, $this->usuario);
+
+        try {
+            app(ContabilizacaoFechamentoService::class)->estornar($this->sessao, 'Contagem errada');
+            $this->fail('Estornou a contabilização de uma sessão com pedido em repasse confirmado.');
+        } catch (ValidationException $erro) {
+            $this->assertStringContainsString("estorne antes o repasse #{$repasse->id}", collect($erro->errors())->flatten()->first());
+        }
+
+        $this->assertSame(30.0, $this->saldo($this->contaAReceber));
+        $this->assertSame(StatusLancamento::Pago, Lancamento::where('sessao_caixa_id', $this->sessao->id)->sole()->status);
+    }
+
+    public function test_repasse_confirmado_ou_estornado_nao_se_exclui_nem_pelo_admin(): void
+    {
+        $repasse = $this->repassePorTotais();
+        $this->confirmacao->confirmar($repasse, $this->usuario);
+
+        try {
+            $repasse->fresh()->delete();
+            $this->fail('Excluiu um repasse confirmado.');
+        } catch (RepasseAppException $erro) {
+            $this->assertStringContainsString("O repasse #{$repasse->id} está confirmado e não pode ser excluído", $erro->getMessage());
+        }
+
+        $this->confirmacao->estornar($repasse, $this->usuario, 'Extrato digitado errado');
+        $this->expectException(RepasseAppException::class);
+
+        try {
+            $repasse->fresh()->delete();
+        } finally {
+            $this->assertModelExists($repasse);
+            $this->assertSame(2, $repasse->itens()->count());
+        }
     }
 
     public function test_soma_que_nao_fecha_por_um_centavo_bloqueia(): void

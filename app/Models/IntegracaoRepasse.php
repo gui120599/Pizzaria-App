@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\ModoRepasseApp;
 use App\Enums\StatusRepasseApp;
+use App\Exceptions\RepasseAppException;
 use Database\Factories\IntegracaoRepasseFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -53,6 +54,22 @@ class IntegracaoRepasse extends Model
         'status' => 'rascunho',
         'modo' => 'totais',
     ];
+
+    /**
+     * Só rascunho se exclui: o confirmado e o estornado são o registro do
+     * que foi lançado (o Admin passa por cima da policy, por isso a guarda
+     * fica no model).
+     */
+    protected static function booted(): void
+    {
+        static::deleting(function (IntegracaoRepasse $repasse): void {
+            $status = StatusRepasseApp::tryFrom((string) $repasse->getRawOriginal('status')) ?? $repasse->status;
+
+            if ($status !== StatusRepasseApp::RASCUNHO) {
+                throw new RepasseAppException("O repasse #{$repasse->id} está ".mb_strtolower($status->label()).' e não pode ser excluído: só o rascunho se exclui. Para desfazer um repasse confirmado, estorne.');
+            }
+        });
+    }
 
     protected function casts(): array
     {

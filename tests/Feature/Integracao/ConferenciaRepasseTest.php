@@ -544,6 +544,46 @@ class ConferenciaRepasseTest extends TestCase
         $this->assertSame($centavos, LeitorPlanilhaRepasse::centavos($valor));
     }
 
+    public function test_sequencia_utf8_cortada_no_fim_da_amostra_e_descartada(): void
+    {
+        $this->assertSame('abc', LeitorPlanilhaRepasse::semCaractereCortado("abc\xC3"));
+        $this->assertSame('abc', LeitorPlanilhaRepasse::semCaractereCortado("abc\xE2\x82"));
+        $this->assertSame("abc\xC3\xA3", LeitorPlanilhaRepasse::semCaractereCortado("abc\xC3\xA3"));
+        $this->assertSame("abc\xE2\x82\xAC", LeitorPlanilhaRepasse::semCaractereCortado("abc\xE2\x82\xAC"));
+        $this->assertSame('abc', LeitorPlanilhaRepasse::semCaractereCortado('abc'));
+    }
+
+    public function test_csv_utf8_com_acento_cortado_pela_amostra_continua_lido_como_utf8(): void
+    {
+        $this->pedidoRetirado(100.00, 'A-1');
+        $prefixo = "Pedido;Bruto;Comissão;Líquido;Obs\nA-1;100,00;12,00;88,00;";
+        $prefixo .= (65536 - strlen($prefixo)) % 2 === 0 ? 'x' : '';
+        $conteudo = $prefixo.str_repeat('ç', intdiv(65536 - strlen($prefixo), 2) + 10)."\n";
+        $this->assertSame("\xC3", substr($conteudo, 65535, 1), 'A amostra de 64 KB termina no meio do "ç".');
+        $caminho = tempnam(sys_get_temp_dir(), 'repasse').'.csv';
+        $this->arquivos[] = $caminho;
+        file_put_contents($caminho, $conteudo);
+
+        $resultado = $this->montador->importarPlanilha($this->montarSemana(), $caminho);
+
+        $this->assertSame('12.00', $resultado->repasse->valor_comissao);
+        $this->assertSame('88.00', $resultado->repasse->valor_liquido);
+    }
+
+    public function test_planilha_com_mais_de_5000_linhas_de_pedido_da_erro_claro(): void
+    {
+        $linhas = [['pedido', 'bruto', 'comissao', 'liquido']];
+
+        for ($i = 1; $i <= LeitorPlanilhaRepasse::MAXIMO_LINHAS + 1; $i++) {
+            $linhas[] = ["P-{$i}", '10,00', '1,20', '8,80'];
+        }
+
+        $this->expectException(RepasseAppException::class);
+        $this->expectExceptionMessage('A planilha tem mais de 5.000 linhas de pedido: divida o extrato em repasses menores (por período).');
+
+        $this->montador->importarPlanilha($this->montarSemana(), $this->csv($linhas));
+    }
+
     public function test_repasse_confirmado_nao_se_edita(): void
     {
         $this->pedidoRetirado(100.00, 'A-1');

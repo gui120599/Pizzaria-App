@@ -28,7 +28,9 @@ use Throwable;
  * A planilha chega como upload temporário (FileUpload com storeFiles(false)):
  * é copiada para o disco privado (`local`, pasta DIRETORIO) e lida de lá; o
  * caminho fica em `integracao_repasses.arquivo`. Se a leitura falhar, a cópia
- * é apagada e nada fica gravado.
+ * é apagada e nada fica gravado. Depois de gravar, a planilha anterior do
+ * rascunho (lida do repasse que o montar() devolve, dentro da transação) é
+ * apagada quando foi trocada ou o modo virou por totais.
  */
 class ExtratoDoRepasse
 {
@@ -45,13 +47,14 @@ class ExtratoDoRepasse
      */
     public static function montarEAplicar(CanalIntegracao $canal, CarbonImmutable|string $inicio, CarbonImmutable|string $fim, array $dados, ?IntegracaoRepasse $repasse = null): ResultadoConferenciaRepasse
     {
-        $arquivoAnterior = $repasse?->arquivo;
+        $arquivoAnterior = null;
         $gravados = [];
 
         try {
-            $resultado = DB::transaction(function () use ($canal, $inicio, $fim, $dados, $repasse, &$gravados): ResultadoConferenciaRepasse {
+            $resultado = DB::transaction(function () use ($canal, $inicio, $fim, $dados, $repasse, &$gravados, &$arquivoAnterior): ResultadoConferenciaRepasse {
                 $montador = app(MontadorRepasse::class);
                 $repasse = $montador->montar($canal, $inicio, $fim, $repasse);
+                $arquivoAnterior = $repasse->arquivo;
 
                 if (self::modo($dados) === ModoRepasseApp::TOTAIS) {
                     $repasse->forceFill(['arquivo' => null])->save();
@@ -77,6 +80,7 @@ class ExtratoDoRepasse
                     $gravados[] = $caminho;
                     $resultado = $montador->importarPlanilha($repasse, Storage::disk(self::DISCO)->path($caminho), $extensao);
                     $repasse->forceFill(['arquivo' => $caminho])->save();
+                    $resultado->repasse->forceFill(['arquivo' => $caminho])->syncOriginal();
 
                     return $resultado;
                 }

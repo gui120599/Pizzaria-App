@@ -13,6 +13,7 @@ use App\Filament\Resources\RepassesApps\Pages\CreateIntegracaoRepasse;
 use App\Filament\Resources\RepassesApps\Pages\ListIntegracaoRepasses;
 use App\Filament\Resources\RepassesApps\Pages\ViewIntegracaoRepasse;
 use App\Filament\Resources\RepassesApps\RelationManagers\ItensRelationManager;
+use App\Filament\Resources\RepassesApps\Support\ExtratoDoRepasse;
 use App\Models\CanalIntegracao;
 use App\Models\IntegracaoRepasse;
 use App\Models\IntegracaoRepasseItem;
@@ -363,6 +364,28 @@ class RepassesAppsFilamentTest extends TestCase
         $this->assertSame($arquivo, $repasse->arquivo, 'Sem planilha nova, confere de novo a mesma.');
         $this->assertSame('155.00', $repasse->valor_bruto_informado);
         $this->assertNull($repasse->itens->firstWhere('id_externo', 'A-2')->tratamento);
+    }
+
+    public function test_refazer_com_planilha_nova_apaga_a_anterior_mesmo_com_o_repasse_desatualizado(): void
+    {
+        $dados = fn (string $conteudo): array => [
+            'modo' => ModoRepasseApp::PLANILHA->value,
+            'planilha' => UploadedFile::fake()->createWithContent('extrato.csv', $conteudo),
+            'data_credito' => '2026-12-14',
+            'conta_destino_id' => $this->banco->id,
+        ];
+        $desatualizado = app(MontadorRepasse::class)->montar($this->canal, '2026-12-07', '2026-12-13');
+        $this->assertNull($desatualizado->arquivo);
+
+        $primeira = ExtratoDoRepasse::montarEAplicar($this->canal, '2026-12-07', '2026-12-13', $dados("pedido;bruto;comissao;liquido\nA-1;100,00;12,00;88,00\n"), $desatualizado)->repasse->arquivo;
+        Storage::disk('local')->assertExists($primeira);
+
+        $segunda = ExtratoDoRepasse::montarEAplicar($this->canal, '2026-12-07', '2026-12-13', $dados("pedido;bruto;comissao;liquido\nA-1;100,00;12,00;88,00\nA-2;50,00;6,00;44,00\n"), $desatualizado)->repasse->arquivo;
+
+        $this->assertNotSame($primeira, $segunda);
+        Storage::disk('local')->assertMissing($primeira);
+        Storage::disk('local')->assertExists($segunda);
+        $this->assertSame([$segunda], Storage::disk('local')->allFiles('integracao/repasses'));
     }
 
     public function test_planilha_sem_coluna_obrigatoria_nao_cria_nada_e_avisa(): void

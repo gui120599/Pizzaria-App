@@ -134,6 +134,23 @@ class AReceberAppsTest extends TestCase
         Notification::assertSentToTimes($this->usuario, RepassesAtrasadosNotification::class, 2);
     }
 
+    public function test_sem_gestores_nao_avisa_nem_marca_o_dia_como_avisado(): void
+    {
+        Notification::fake();
+        $this->usuario->syncRoles([]);
+
+        $this->artisan('integracao:avisar-repasses-atrasados')
+            ->expectsOutput('Há canal com repasse atrasado, mas nenhum gestor para avisar.')
+            ->assertSuccessful();
+
+        Notification::assertNothingSent();
+
+        $gerente = User::factory()->gerente()->create(['name_first' => 'Gerente']);
+        $this->artisan('integracao:avisar-repasses-atrasados')->assertSuccessful();
+
+        Notification::assertSentToTimes($gerente, RepassesAtrasadosNotification::class, 1);
+    }
+
     public function test_sem_atraso_alem_da_tolerancia_nao_avisa(): void
     {
         Notification::fake();
