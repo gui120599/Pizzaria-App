@@ -3,7 +3,7 @@
 > **Desenho:** `docs/specs/2026-12-11-integracao-apps-delivery-design.md` (§2 não-metas, §3 Opção C, §6 camada de conectores, §10 item 5).
 > **Base:** Fases 1 a 4 concluídas (`docs/planos/integracao-apps-delivery-fase1.md` a `-fase4.md`). A API própria recebe pedidos, o painel opera, o ERP avisa o app por webhook e a homologação é feita em modo teste.
 > **Branch:** `feature/integracao-apps-delivery`.
-> **Status:** rascunho para aprovação (12/12/2026).
+> **Status:** aprovado pelo Guilherme em 12/12/2026 ("Aprovo assim"): **5A em execução**; 5B planejada, aguardando um app do padrão e acesso à sandbox. Pergunta 1 sem resposta: seguem os dois modos da D58.
 >
 > **A Fase 5 tem duas partes independentes, com valor e risco diferentes:**
 > - **5A, Conciliação dos repasses:** conferir o que cada app repassa (comissão, taxas, líquido, data) contra o que foi vendido, e lançar comissão e transferência no financeiro. Vale para os apps locais assim que entrarem em produção.
