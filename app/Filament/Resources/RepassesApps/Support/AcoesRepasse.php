@@ -117,6 +117,14 @@ class AcoesRepasse
                     ->state(self::oQueVaiSerLancado($record))
                     ->listWithLineBreaks()
                     ->bulleted(),
+                TextEntry::make('avisos')
+                    ->label('Avisos')
+                    ->state(app(ConfirmacaoRepasse::class)->avisos($record))
+                    ->listWithLineBreaks()
+                    ->bulleted()
+                    ->color('warning')
+                    ->placeholder('Nenhum.')
+                    ->helperText('Os avisos não impedem a confirmação: confira antes de lançar.'),
                 TextEntry::make('pendencias')
                     ->label('Pendências')
                     ->state(app(ConfirmacaoRepasse::class)->pendencias($record))

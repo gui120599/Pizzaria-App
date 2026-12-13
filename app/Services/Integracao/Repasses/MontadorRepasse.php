@@ -17,6 +17,7 @@ use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * Montagem e conferência do rascunho de repasse de app (Fase 5A, D58 e D59).
@@ -49,11 +50,13 @@ use Illuminate\Support\Facades\DB;
  * (LeitorPlanilhaRepasse) é casada pelo `id_externo` do canal e classificada
  * (D59):
  * - `conferido`: bruto = venda (diferença até R$ 0,01);
- * - `divergente`: bruto ≠ venda; ou pedido já repassado em outro repasse
- *   confirmado; ou pedido ainda em andamento no ERP. Nos dois últimos, sem
- *   `valor_venda`: o ERP não tem a receber por ele;
+ * - `divergente`: bruto ≠ venda; ou pedido ainda em andamento no ERP (sem
+ *   `valor_venda`: o ERP não tem a receber por ele);
  * - `nao_encontrado`: não existe pedido real do canal com esse id;
- * - `cancelado_cobrado`: o pedido existe e está cancelado ou recusado.
+ * - `cancelado_cobrado`: o pedido existe e está cancelado ou recusado;
+ * - `ja_repassado` (antes de tudo): o pedido ou o id do app já entrou em
+ *   outro repasse confirmado (RepassesAnteriores), com o repasse em
+ *   `repasse_anterior_id`. Vale também para os pedidos pré-carregados.
  * Os pedidos pré-carregados que não vieram na planilha saem do rascunho e
  * ficam pendentes. Os totais do repasse são a soma das linhas no repasse;
  * as outras taxas são bruto − comissão − líquido.
@@ -62,13 +65,17 @@ use Illuminate\Support\Facades\DB;
  * informado − venda, ou o bruto inteiro quando não há venda) e a situação
  * vira `ajustado`; `remover` tira a linha (tratamento `removido`, a situação
  * fica para registro) e os totais diminuem do que ela informava. Qualquer
- * linha pode ser removida, menos a de divergência de total. Comissão
- * diferente da prevista é só aviso.
+ * linha pode ser removida, menos a de divergência de total. Linha
+ * `ja_repassado` só é aceita como ajuste com justificativa (gravada na
+ * linha). Comissão diferente da prevista é só aviso.
  */
 class MontadorRepasse
 {
     /** Diferença tolerada entre o bruto do app e a venda do ERP. */
     public const TOLERANCIA_CENTAVOS = 1;
+
+    /** Tamanho mínimo da justificativa para aceitar de novo uma linha já repassada. */
+    public const JUSTIFICATIVA_MINIMA = 5;
 
     public function __construct(
         private readonly PrevisaoRepasse $previsao,
@@ -109,9 +116,18 @@ class MontadorRepasse
 
             $pedidos = $this->pedidosDoPeriodo($canal, $inicio, $fim);
             $previsoes = $this->previsao->preverVarios($pedidos)->previsoes;
+            $anteriores = RepassesAnteriores::buscar(
+                $canal->id,
+                $repasse->id,
+                $pedidos->pluck('id')->all(),
+                $pedidos->map(static fn (PedidoExterno $pedidoExterno): string => (string) $pedidoExterno->id_externo)->all(),
+            );
 
             foreach ($pedidos as $pedidoExterno) {
-                $this->criarItem($repasse, $pedidoExterno->id_externo, $pedidoExterno, null, SituacaoItemRepasse::CONFERIDO, $previsoes[$pedidoExterno->id]);
+                $anterior = $anteriores->de($pedidoExterno->id, (string) $pedidoExterno->id_externo);
+                $situacao = $anterior === null ? SituacaoItemRepasse::CONFERIDO : SituacaoItemRepasse::JA_REPASSADO;
+
+                $this->criarItem($repasse, (string) $pedidoExterno->id_externo, $pedidoExterno, null, $situacao, $previsoes[$pedidoExterno->id], $anterior);
             }
 
             return $repasse->fresh('itens');
@@ -201,12 +217,20 @@ class MontadorRepasse
             $previsoes = $this->previsao->preverVarios(
                 $pedidos->filter(fn (PedidoExterno $pedidoExterno): bool => $this->aReceber($pedidoExterno, $repasse))->values(),
             )->previsoes;
+            $anteriores = RepassesAnteriores::buscar(
+                $repasse->canal_id,
+                $repasse->id,
+                $pedidos->pluck('id')->all(),
+                array_map(static fn (array $linha): string => (string) $linha['id_externo'], array_values($linhas)),
+            );
 
             foreach ($linhas as $linha) {
-                $pedidoExterno = $pedidos->get($linha['id_externo']);
+                $idExterno = (string) $linha['id_externo'];
+                $pedidoExterno = $pedidos->get($idExterno);
                 $previsao = $pedidoExterno === null ? null : ($previsoes[$pedidoExterno->id] ?? null);
+                $anterior = $anteriores->de($pedidoExterno?->id, $idExterno);
 
-                $this->criarItem($repasse, $linha['id_externo'], $pedidoExterno, $linha, $this->classificar($pedidoExterno, $linha['bruto'], $previsao), $previsao);
+                $this->criarItem($repasse, $idExterno, $pedidoExterno, $linha, $this->classificar($pedidoExterno, $linha['bruto'], $previsao, $anterior), $previsao, $anterior);
             }
 
             $repasse->forceFill(['modo' => ModoRepasseApp::PLANILHA])->save();
@@ -221,18 +245,20 @@ class MontadorRepasse
 
     /**
      * Trata uma linha (D59): `ajuste` aceita a diferença; `remover` tira a
-     * linha do repasse.
+     * linha do repasse. A linha já repassada só vira ajuste com justificativa.
      *
      * @param  TratamentoItemRepasse|string  $acao  ajuste, remover (ou removido)
+     * @param  string|null  $justificativa  obrigatória para aceitar como ajuste uma linha `ja_repassado`
      *
      * @throws RepasseAppException
      */
-    public function tratar(IntegracaoRepasseItem $item, TratamentoItemRepasse|string $acao): ResultadoConferenciaRepasse
+    public function tratar(IntegracaoRepasseItem $item, TratamentoItemRepasse|string $acao, ?string $justificativa = null): ResultadoConferenciaRepasse
     {
         $tratamento = TratamentoItemRepasse::daAcao($acao)
             ?? throw new RepasseAppException('Tratamento inválido: use "ajuste" ou "remover".');
+        $justificativa = trim((string) $justificativa);
 
-        return DB::transaction(function () use ($item, $tratamento): ResultadoConferenciaRepasse {
+        return DB::transaction(function () use ($item, $tratamento, $justificativa): ResultadoConferenciaRepasse {
             $repasse = $this->travarRascunho($item->repasse()->firstOrFail());
             $item = $repasse->itens()->whereKey($item->id)->firstOrFail();
 
@@ -245,7 +271,17 @@ class MontadorRepasse
                     throw new RepasseAppException("A linha {$item->id_externo} não tem divergência para aceitar como ajuste.");
                 }
 
-                $item->forceFill(['situacao' => SituacaoItemRepasse::AJUSTADO, 'tratamento' => TratamentoItemRepasse::AJUSTE])->save();
+                $jaRepassado = $item->situacao === SituacaoItemRepasse::JA_REPASSADO;
+
+                if ($jaRepassado && mb_strlen($justificativa) < self::JUSTIFICATIVA_MINIMA) {
+                    throw new RepasseAppException("A linha {$item->id_externo} já entrou no repasse #{$item->repasse_anterior_id}: para aceitar de novo como ajuste, escreva a justificativa (por exemplo, \"o app pagou de novo\"). O caminho normal é tirar a linha do repasse.");
+                }
+
+                $item->forceFill([
+                    'situacao' => SituacaoItemRepasse::AJUSTADO,
+                    'tratamento' => TratamentoItemRepasse::AJUSTE,
+                    'justificativa' => $jaRepassado ? Str::limit($justificativa, 500, '') : null,
+                ])->save();
             } else {
                 if ($item->ehDiferencaDeTotal()) {
                     throw new RepasseAppException('A diferença de total não sai do repasse: aceite como ajuste, corrija os totais ou tire do repasse os pedidos que o app não pagou.');
@@ -275,13 +311,15 @@ class MontadorRepasse
             if ($item->tratamento === TratamentoItemRepasse::AJUSTE) {
                 $item->situacao = match (true) {
                     $item->ehDiferencaDeTotal() => SituacaoItemRepasse::DIVERGENTE,
-                    $item->pedidoExterno === null => SituacaoItemRepasse::NAO_ENCONTRADO,
+                    $item->repasse_anterior_id !== null => SituacaoItemRepasse::JA_REPASSADO,
+                    $item->pedidoExterno === null, $item->pedidoExterno->ehTeste(), $item->pedidoExterno->pedido_id === null => SituacaoItemRepasse::NAO_ENCONTRADO,
                     self::cancelado($item->pedidoExterno) => SituacaoItemRepasse::CANCELADO_COBRADO,
                     default => SituacaoItemRepasse::DIVERGENTE,
                 };
             }
 
             $item->tratamento = null;
+            $item->justificativa = null;
             $item->save();
 
             $this->recalcular($repasse);
@@ -423,10 +461,12 @@ class MontadorRepasse
         ?array $linha,
         SituacaoItemRepasse $situacao,
         ?PrevisaoPedidoRepasse $previsao,
+        ?int $repasseAnteriorId = null,
     ): IntegracaoRepasseItem {
         return IntegracaoRepasseItem::create([
             'repasse_id' => $repasse->id,
             'pedido_externo_id' => $pedidoExterno?->id,
+            'repasse_anterior_id' => $repasseAnteriorId,
             'id_externo' => $idExterno,
             'valor_bruto' => $linha === null ? null : $linha['bruto'] / 100,
             'valor_comissao' => $linha === null ? null : $linha['comissao'] / 100,
@@ -439,9 +479,17 @@ class MontadorRepasse
         ]);
     }
 
-    /** Situação da linha da planilha (D59); `$previsao` só existe para pedido que o ERP tem a receber. */
-    private function classificar(?PedidoExterno $pedidoExterno, int $brutoCentavos, ?PrevisaoPedidoRepasse $previsao): SituacaoItemRepasse
+    /**
+     * Situação da linha da planilha (D59); `$previsao` só existe para pedido
+     * que o ERP tem a receber e `$repasseAnterior` para o pedido (ou id do
+     * app) que já entrou em outro repasse confirmado.
+     */
+    private function classificar(?PedidoExterno $pedidoExterno, int $brutoCentavos, ?PrevisaoPedidoRepasse $previsao, ?int $repasseAnterior): SituacaoItemRepasse
     {
+        if ($repasseAnterior !== null) {
+            return SituacaoItemRepasse::JA_REPASSADO;
+        }
+
         if ($pedidoExterno === null || $pedidoExterno->ehTeste() || $pedidoExterno->pedido_id === null) {
             return SituacaoItemRepasse::NAO_ENCONTRADO;
         }

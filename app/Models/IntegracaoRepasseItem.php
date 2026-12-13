@@ -24,7 +24,10 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  *   de total do modo por totais: `valor_bruto` é o bruto digitado e
  *   `valor_venda` a soma das vendas dos pedidos;
  * - `comissao_prevista`, `taxa_prevista` e `liquido_previsto` são a previsão
- *   do pedido (PrevisaoRepasse), base do aviso de comissão diferente.
+ *   do pedido (PrevisaoRepasse), base do aviso de comissão diferente;
+ * - `repasse_anterior_id` é o repasse confirmado que já levou o pedido da
+ *   linha (situação `ja_repassado`, RepassesAnteriores) e `justificativa` o
+ *   motivo digitado ao aceitar essa linha como ajuste.
  */
 class IntegracaoRepasseItem extends Model
 {
@@ -39,6 +42,7 @@ class IntegracaoRepasseItem extends Model
     protected $fillable = [
         'repasse_id',
         'pedido_externo_id',
+        'repasse_anterior_id',
         'id_externo',
         'valor_bruto',
         'valor_comissao',
@@ -49,6 +53,7 @@ class IntegracaoRepasseItem extends Model
         'liquido_previsto',
         'situacao',
         'tratamento',
+        'justificativa',
     ];
 
     protected function casts(): array
@@ -78,6 +83,28 @@ class IntegracaoRepasseItem extends Model
         return $this->belongsTo(PedidoExterno::class, 'pedido_externo_id');
     }
 
+    /** @return BelongsTo<IntegracaoRepasse, $this> */
+    public function repasseAnterior(): BelongsTo
+    {
+        return $this->belongsTo(IntegracaoRepasse::class, 'repasse_anterior_id');
+    }
+
+    /** Rótulo da situação na tela, com o repasse anterior da linha já repassada. */
+    public function rotuloSituacao(): string
+    {
+        return $this->situacao === SituacaoItemRepasse::JA_REPASSADO && $this->repasse_anterior_id !== null
+            ? "Já repassado (repasse #{$this->repasse_anterior_id})"
+            : $this->situacao->label();
+    }
+
+    /** Linha já repassada que a gerência aceitou de novo como ajuste, com justificativa. */
+    public function jaRepassadoJustificado(): bool
+    {
+        return $this->repasse_anterior_id !== null
+            && $this->tratamento === TratamentoItemRepasse::AJUSTE
+            && filled($this->justificativa);
+    }
+
     public function ehDiferencaDeTotal(): bool
     {
         return $this->pedido_externo_id === null && $this->id_externo === self::ID_DIFERENCA_TOTAL;
@@ -96,6 +123,7 @@ class IntegracaoRepasseItem extends Model
             SituacaoItemRepasse::DIVERGENTE,
             SituacaoItemRepasse::NAO_ENCONTRADO,
             SituacaoItemRepasse::CANCELADO_COBRADO,
+            SituacaoItemRepasse::JA_REPASSADO,
         ], true);
     }
 
@@ -106,12 +134,14 @@ class IntegracaoRepasseItem extends Model
     }
 
     /**
-     * Ajuste aceito, em centavos: bruto informado − venda do ERP (zero quando
-     * o ERP não tem a receber). Positivo = a favor da loja.
+     * Ajuste aceito, em centavos: bruto informado pelo app − venda do ERP
+     * (`valor_venda` nulo vale zero: o bruto inteiro vira ajuste). Positivo =
+     * a favor da loja. Zero quando a linha não foi aceita como ajuste ou não
+     * tem bruto informado (linha pré-carregada do modo por totais).
      */
     public function ajusteEmCentavos(): int
     {
-        if ($this->tratamento !== TratamentoItemRepasse::AJUSTE) {
+        if ($this->tratamento !== TratamentoItemRepasse::AJUSTE || $this->valor_bruto === null) {
             return 0;
         }
 

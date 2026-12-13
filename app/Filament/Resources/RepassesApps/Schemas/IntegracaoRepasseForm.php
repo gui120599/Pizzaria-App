@@ -9,6 +9,7 @@ use App\Models\CanalIntegracao;
 use App\Models\IntegracaoRepasse;
 use App\Services\Integracao\Repasses\MontadorRepasse;
 use Carbon\CarbonImmutable;
+use Closure;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Select;
@@ -69,7 +70,14 @@ class IntegracaoRepasseForm
                             ->default(fn (): string => ExtratoDoRepasse::sugestao(self::canalDaUrl())['periodo_fim'])
                             ->afterOrEqual('periodo_inicio')
                             ->required()
-                            ->live(),
+                            ->live()
+                            ->rule(fn (Get $get): Closure => function (string $attribute, mixed $value, Closure $fail) use ($get): void {
+                                $motivo = self::motivoParaNaoMontar($get('canal_id'), $get('periodo_inicio'), $value);
+
+                                if ($motivo !== null) {
+                                    $fail($motivo);
+                                }
+                            }),
                     ]),
 
                     TextEntry::make('previa')
@@ -168,6 +176,34 @@ class IntegracaoRepasseForm
             'data_credito' => $repasse->data_credito?->toDateString() ?? today()->toDateString(),
             'conta_destino_id' => $repasse->conta_destino_id,
         ];
+    }
+
+    /**
+     * Por que o período não pode virar repasse (a etapa 1 não avança): sem
+     * pedido concluído sem repasse no período, não há o que repassar.
+     */
+    public static function motivoParaNaoMontar(mixed $canalId, mixed $inicio, mixed $fim): ?string
+    {
+        $canal = blank($canalId) ? null : CanalIntegracao::find($canalId);
+
+        if ($canal === null || blank($inicio) || blank($fim)) {
+            return null;
+        }
+
+        try {
+            $inicio = CarbonImmutable::parse($inicio);
+            $fim = CarbonImmutable::parse($fim);
+        } catch (Throwable) {
+            return null;
+        }
+
+        if ($fim->lt($inicio)) {
+            return null;
+        }
+
+        return app(MontadorRepasse::class)->pedidosDoPeriodo($canal, $inicio, $fim)->isEmpty()
+            ? 'Nenhum pedido concluído sem repasse no período: não há o que repassar. Escolha outro período.'
+            : null;
     }
 
     /** Resumo da pré-carga, sem gravar: quantos pedidos, venda, comissão e líquido previstos. */

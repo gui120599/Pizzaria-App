@@ -11,6 +11,7 @@ use App\Models\IntegracaoRepasseItem;
 use App\Services\Integracao\Repasses\MontadorRepasse;
 use Closure;
 use Filament\Actions\Action;
+use Filament\Forms\Components\Textarea;
 use Filament\Notifications\Notification;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Support\Icons\Heroicon;
@@ -66,7 +67,8 @@ class ItensRelationManager extends RelationManager
                     ->label('Situação')
                     ->badge()
                     ->color(fn (SituacaoItemRepasse $state): string => $state->cor())
-                    ->formatStateUsing(fn (SituacaoItemRepasse $state): string => $state->label()),
+                    ->formatStateUsing(fn (IntegracaoRepasseItem $record): string => $record->rotuloSituacao())
+                    ->description(fn (IntegracaoRepasseItem $record): ?string => $record->justificativa),
 
                 TextColumn::make('id_externo')
                     ->label('Pedido no app')
@@ -127,7 +129,16 @@ class ItensRelationManager extends RelationManager
                 $this->acaoDeTratamento('aceitarAjuste', 'Aceitar como ajuste', Heroicon::OutlinedCheck, 'info')
                     ->visible(fn (IntegracaoRepasseItem $record): bool => $this->repasseEmRascunho() && $record->divergenteSemTratamento())
                     ->modalDescription(fn (IntegracaoRepasseItem $record): string => self::descricaoAjuste($record))
-                    ->action($this->tratar(fn (MontadorRepasse $montador, IntegracaoRepasseItem $item) => $montador->tratar($item, TratamentoItemRepasse::AJUSTE), 'Diferença aceita como ajuste')),
+                    ->schema(fn (IntegracaoRepasseItem $record): array => $record->situacao === SituacaoItemRepasse::JA_REPASSADO ? [
+                        Textarea::make('justificativa')
+                            ->label('Justificativa')
+                            ->helperText('Por que aceitar de novo um pedido já repassado (por exemplo, "o app pagou de novo").')
+                            ->required()
+                            ->minLength(MontadorRepasse::JUSTIFICATIVA_MINIMA)
+                            ->maxLength(500)
+                            ->rows(2),
+                    ] : [])
+                    ->action($this->tratar(fn (MontadorRepasse $montador, IntegracaoRepasseItem $item, array $data) => $montador->tratar($item, TratamentoItemRepasse::AJUSTE, $data['justificativa'] ?? null), 'Diferença aceita como ajuste')),
 
                 $this->acaoDeTratamento('tirarDoRepasse', 'Tirar do repasse', Heroicon::OutlinedMinusCircle, 'warning')
                     ->visible(fn (IntegracaoRepasseItem $record): bool => $this->repasseEmRascunho() && $record->tratamento === null && ! $record->ehDiferencaDeTotal())
@@ -153,13 +164,13 @@ class ItensRelationManager extends RelationManager
     }
 
     /**
-     * @param  Closure(MontadorRepasse, IntegracaoRepasseItem): mixed  $operacao
+     * @param  Closure(MontadorRepasse, IntegracaoRepasseItem, array<string, mixed>): mixed  $operacao
      */
     private function tratar(Closure $operacao, string $titulo): Closure
     {
-        return function (IntegracaoRepasseItem $record, Action $action) use ($operacao, $titulo): void {
+        return function (IntegracaoRepasseItem $record, Action $action, array $data) use ($operacao, $titulo): void {
             try {
-                $operacao(app(MontadorRepasse::class), $record);
+                $operacao(app(MontadorRepasse::class), $record, $data);
             } catch (RepasseAppException $erro) {
                 Notification::make()->danger()->title('Não foi possível tratar a linha')->body($erro->getMessage())->send();
                 $action->halt();
@@ -181,8 +192,13 @@ class ItensRelationManager extends RelationManager
     /** O que entra como ajuste: bruto do app − venda do ERP (ou o bruto inteiro, sem venda). */
     private static function descricaoAjuste(IntegracaoRepasseItem $item): string
     {
-        $diferenca = round((float) $item->valor_bruto - (float) $item->valor_venda, 2);
+        $diferenca = $item->valor_bruto === null ? 0.0 : round((float) $item->valor_bruto - (float) $item->valor_venda, 2);
         $valor = 'R$ '.number_format(abs($diferenca), 2, ',', '.');
+
+        if ($item->situacao === SituacaoItemRepasse::JA_REPASSADO) {
+            return "Este pedido já entrou no repasse #{$item->repasse_anterior_id}. O normal é tirá-lo do repasse: aceite só se o app pagou de novo, e escreva o motivo. "
+                .($diferenca >= 0 ? "{$valor} entram como receita (ajuste de repasse) na confirmação." : "{$valor} saem como despesa (ajuste de repasse) na confirmação.");
+        }
 
         return $diferenca >= 0
             ? "A diferença de {$valor} a favor da loja entra como receita (ajuste de repasse) na confirmação."

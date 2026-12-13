@@ -259,7 +259,8 @@ class ConferenciaRepasseTest extends TestCase
         $this->assertNotNull($cancelado->pedido_externo_id);
         $this->assertNull($cancelado->valor_venda);
         $jaRepassado = $this->item($repasse, 'JA-REPASSADO');
-        $this->assertSame(SituacaoItemRepasse::DIVERGENTE, $jaRepassado->situacao);
+        $this->assertSame(SituacaoItemRepasse::JA_REPASSADO, $jaRepassado->situacao);
+        $this->assertSame($outro->id, $jaRepassado->repasse_anterior_id);
         $this->assertNull($jaRepassado->valor_venda);
         $this->assertFalse($jaRepassado->marcaPedido());
         $this->assertSame(0, $repasse->itens()->where('id_externo', 'FICOU-FORA')->count());

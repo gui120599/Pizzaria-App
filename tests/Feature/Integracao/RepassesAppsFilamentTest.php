@@ -235,6 +235,65 @@ class RepassesAppsFilamentTest extends TestCase
             ->assertSee('ainda não foi contabilizada');
     }
 
+    public function test_novo_repasse_sem_pedidos_no_periodo_nao_avanca(): void
+    {
+        Livewire::test(CreateIntegracaoRepasse::class)
+            ->fillForm([
+                'canal_id' => $this->canal->id,
+                'periodo_inicio' => '2026-11-02',
+                'periodo_fim' => '2026-11-08',
+                'modo' => ModoRepasseApp::TOTAIS->value,
+                'bruto' => '150,00',
+                'comissao' => '18,00',
+                'taxas' => '0,00',
+                'liquido' => '132,00',
+                'data_credito' => '2026-12-14',
+                'conta_destino_id' => $this->banco->id,
+            ])
+            ->assertSchemaComponentStateSet('previa', 'Nenhum pedido concluído sem repasse no período.')
+            ->call('create')
+            ->assertHasFormErrors(['periodo_fim'])
+            ->assertSee('Nenhum pedido concluído sem repasse no período: não há o que repassar.');
+
+        $this->assertSame(0, IntegracaoRepasse::count());
+    }
+
+    public function test_linha_ja_repassada_so_aceita_ajuste_com_justificativa_e_aparece_no_modal(): void
+    {
+        $this->contabilizar(150.00);
+        $primeiro = $this->repassePorTotais();
+        app(ConfirmacaoRepasse::class)->confirmar($primeiro, $this->usuario);
+        $this->pedidoRetirado(30.00, 'A-3', criadoEm: '2026-12-09 20:00:00');
+        $this->contabilizar(30.00);
+        $montador = app(MontadorRepasse::class);
+        $segundo = $montador->montar($this->canal, '2026-12-07', '2026-12-13');
+        $caminho = tempnam(sys_get_temp_dir(), 'repasse').'.csv';
+        file_put_contents($caminho, "pedido;bruto;comissao;liquido\nA-3;30,00;3,60;26,40\nA-1;100,00;12,00;88,00\n");
+        $segundo = $montador->importarPlanilha($segundo, $caminho)->repasse;
+        unlink($caminho);
+        $montador->informarCredito($segundo, today(), $this->banco);
+        $linha = $segundo->itens->firstWhere('id_externo', 'A-1');
+
+        $this->linhas($segundo)
+            ->assertSee("Já repassado (repasse #{$primeiro->id})")
+            ->callAction(TestAction::make('aceitarAjuste')->table($linha), ['justificativa' => ''])
+            ->assertHasActionErrors(['justificativa' => 'required']);
+
+        $this->assertNull($linha->fresh()->tratamento);
+
+        $this->linhas($segundo)
+            ->callAction(TestAction::make('aceitarAjuste')->table($linha), ['justificativa' => 'o app pagou de novo'])
+            ->assertHasNoActionErrors()
+            ->assertNotified('Diferença aceita como ajuste');
+
+        $this->assertSame('o app pagou de novo', $linha->fresh()->justificativa);
+
+        $this->pagina($segundo)
+            ->mountAction('confirmar')
+            ->assertMountedActionModalSee("A linha A-1 já entrou no repasse #{$primeiro->id} e foi aceita de novo como ajuste (R$ 100,00).")
+            ->assertMountedActionModalSee('passam de 5% da venda dos pedidos');
+    }
+
     public function test_canal_da_url_pre_escolhe_o_canal_e_sugere_periodo_e_conta(): void
     {
         $this->get(IntegracaoRepasseResource::getUrl('create', ['canal' => $this->canal->id]))->assertOk();

@@ -5,9 +5,11 @@ namespace Tests\Feature\Integracao;
 use App\Enums\Comportamento;
 use App\Enums\Financeiro\NaturezaMovimentacao;
 use App\Enums\Periodicidade;
+use App\Enums\SituacaoItemRepasse;
 use App\Enums\StatusLancamento;
 use App\Enums\StatusRepasseApp;
 use App\Enums\TipoLancamento;
+use App\Enums\TratamentoItemRepasse;
 use App\Exceptions\RepasseAppException;
 use App\Models\CanalIntegracao;
 use App\Models\IntegracaoRepasse;
@@ -17,6 +19,7 @@ use App\Models\MovimentacaoFinanceira;
 use App\Models\PedidoExterno;
 use App\Models\PlanoDespesa;
 use App\Models\PlanoReceita;
+use App\Services\Integracao\Pedidos\StatusExternoPedido;
 use App\Services\Integracao\Repasses\ConfirmacaoRepasse;
 use App\Services\Integracao\Repasses\MontadorRepasse;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -62,6 +65,27 @@ class ConfirmacaoRepasseTest extends TestCase
         $repasse = $this->montador->montar($this->canal, '2026-12-07', '2026-12-13');
 
         return $this->montador->informarTotais($repasse, $bruto, $comissao, $taxas, $liquido, today(), $this->banco)->repasse;
+    }
+
+    /** Rascunho do período conferido pela planilha (CSV com ";"), com crédito hoje no banco. */
+    private function repassePorPlanilha(string $inicio, string $fim, string $conteudo): IntegracaoRepasse
+    {
+        $repasse = $this->montador->montar($this->canal, $inicio, $fim);
+        $caminho = tempnam(sys_get_temp_dir(), 'repasse').'.csv';
+        file_put_contents($caminho, $conteudo);
+
+        try {
+            $repasse = $this->montador->importarPlanilha($repasse, $caminho)->repasse;
+        } finally {
+            unlink($caminho);
+        }
+
+        return $this->montador->informarCredito($repasse, today(), $this->banco);
+    }
+
+    private function linha(IntegracaoRepasse $repasse, string $idExterno): IntegracaoRepasseItem
+    {
+        return $repasse->itens()->where('id_externo', $idExterno)->sole();
     }
 
     /** Confirma esperando o bloqueio e confere que nada foi gravado. */
@@ -136,6 +160,135 @@ class ConfirmacaoRepasseTest extends TestCase
         $this->assertSame(30.0, $this->saldo($this->contaAReceber));
         $this->assertSame(140.8, $this->saldo($this->banco));
         $this->assertSame(0.0, $resultado->saldo->diferenca);
+    }
+
+    public function test_ajuste_a_favor_acima_de_5_por_cento_da_venda_so_avisa(): void
+    {
+        $repasse = $this->repassePorTotais(bruto: 157.00, comissao: 18.84, taxas: 0, liquido: 138.16);
+        $this->montador->tratar($this->linha($repasse, IntegracaoRepasseItem::ID_DIFERENCA_TOTAL), 'ajuste');
+        $this->assertSame([], $this->confirmacao->avisos($repasse), 'R$ 7,00 sobre R$ 150,00 fica abaixo de 5%.');
+
+        $repasse = $this->montador->informarTotais($repasse, 158.00, 18.96, 0, 139.04, today(), $this->banco)->repasse;
+        $this->montador->tratar($this->linha($repasse, IntegracaoRepasseItem::ID_DIFERENCA_TOTAL), 'ajuste');
+
+        $avisos = $this->confirmacao->avisos($repasse);
+        $this->assertCount(1, $avisos);
+        $this->assertStringContainsString('Os ajustes a favor (R$ 8,00) passam de 5% da venda dos pedidos do repasse (R$ 150,00)', $avisos[0]);
+        $this->assertSame([], $this->confirmacao->pendencias($repasse));
+    }
+
+    public function test_repasse_sem_pedido_do_erp_bloqueia_mesmo_com_a_diferenca_aceita(): void
+    {
+        $repasse = $this->montador->montar($this->canal, '2026-11-02', '2026-11-08');
+        $repasse = $this->montador->informarTotais($repasse, 100.00, 12.00, 0, 88.00, today(), $this->banco)->repasse;
+        $this->montador->tratar($this->linha($repasse, IntegracaoRepasseItem::ID_DIFERENCA_TOTAL), 'ajuste');
+        $this->assertSame('100.00', $repasse->fresh()->valor_ajustes);
+
+        $this->assertBloqueia($repasse, 'O repasse não tem nenhum pedido do ERP.');
+    }
+
+    /**
+     * QA da 5A: o app manda de novo, numa planilha nova, um pedido já
+     * repassado e um cancelado já aceito como ajuste. Aceitar como ajuste
+     * lançaria a receita de novo.
+     */
+    public function test_linha_ja_repassada_bloqueia_e_so_vira_ajuste_com_justificativa(): void
+    {
+        $cancelado = $this->pedidoRetirado(40.00, 'CANC', atributos: ['status_externo' => StatusExternoPedido::CANCELADO]);
+        $primeiro = $this->repassePorPlanilha('2026-12-07', '2026-12-13', "pedido;bruto;comissao;liquido\nA-1;100,00;12,00;88,00\nA-2;50,00;6,00;44,00\nCANC;40,00;4,80;35,20\n");
+        $this->assertSame($cancelado->id, $this->linha($primeiro, 'CANC')->pedido_externo_id, 'A linha cancelada e cobrada guarda o pedido do ERP.');
+        $this->montador->tratar($this->linha($primeiro, 'CANC'), 'ajuste');
+        $this->confirmacao->confirmar($primeiro, $this->usuario);
+        $this->assertSame(30.0, $this->saldo($this->contaAReceber));
+
+        $segundo = $this->repassePorPlanilha('2026-12-14', '2026-12-20', "pedido;bruto;comissao;liquido\nPROXIMA;30,00;3,60;26,40\nA-1;100,00;12,00;88,00\nCANC;40,00;4,80;35,20\n");
+
+        $jaRepassado = $this->linha($segundo, 'A-1');
+        $this->assertSame(SituacaoItemRepasse::JA_REPASSADO, $jaRepassado->situacao);
+        $this->assertSame($primeiro->id, $jaRepassado->repasse_anterior_id);
+        $this->assertSame("Já repassado (repasse #{$primeiro->id})", $jaRepassado->rotuloSituacao());
+        $this->assertNull($jaRepassado->valor_venda);
+        $canceladoDeNovo = $this->linha($segundo, 'CANC');
+        $this->assertSame(SituacaoItemRepasse::JA_REPASSADO, $canceladoDeNovo->situacao);
+        $this->assertSame($primeiro->id, $canceladoDeNovo->repasse_anterior_id);
+        $this->assertSame(SituacaoItemRepasse::CONFERIDO, $this->linha($segundo, 'PROXIMA')->situacao);
+        $this->assertContains(
+            "Linhas já repassadas em outro repasse confirmado: A-1 (repasse #{$primeiro->id}), CANC (repasse #{$primeiro->id}). Tire-as do repasse; só aceite como ajuste, com a justificativa, se o app pagou de novo.",
+            $this->confirmacao->pendencias($segundo),
+        );
+
+        try {
+            $this->montador->tratar($canceladoDeNovo, 'ajuste', '  ');
+            $this->fail('Aceitou como ajuste uma linha já repassada sem justificativa.');
+        } catch (RepasseAppException $erro) {
+            $this->assertStringContainsString("já entrou no repasse #{$primeiro->id}: para aceitar de novo como ajuste, escreva a justificativa", $erro->getMessage());
+        }
+
+        $this->montador->tratar($jaRepassado, 'remover');
+        $this->montador->tratar($canceladoDeNovo, 'ajuste', 'o app pagou de novo');
+
+        $canceladoDeNovo->refresh();
+        $this->assertSame(SituacaoItemRepasse::AJUSTADO, $canceladoDeNovo->situacao);
+        $this->assertSame('o app pagou de novo', $canceladoDeNovo->justificativa);
+        $this->assertSame([], $this->confirmacao->pendencias($segundo));
+        $this->assertStringContainsString("A linha CANC já entrou no repasse #{$primeiro->id} e foi aceita de novo como ajuste (R$ 40,00). Justificativa: \"o app pagou de novo\".", implode(' ', $this->confirmacao->avisos($segundo)));
+
+        $this->confirmacao->confirmar($segundo, $this->usuario);
+
+        $this->assertSame(0.0, $this->saldo($this->contaAReceber));
+        $this->assertSame($primeiro->id, $this->primeiro->fresh()->repasse_id);
+        $this->assertSame($segundo->id, $this->pendente->fresh()->repasse_id);
+    }
+
+    public function test_desfazer_o_ajuste_da_linha_ja_repassada_volta_a_situacao_e_apaga_a_justificativa(): void
+    {
+        $primeiro = $this->repassePorTotais();
+        $this->confirmacao->confirmar($primeiro, $this->usuario);
+        $segundo = $this->repassePorPlanilha('2026-12-14', '2026-12-20', "pedido;bruto;comissao;liquido\nPROXIMA;30,00;3,60;26,40\nA-2;50,00;6,00;44,00\n");
+        $linha = $this->linha($segundo, 'A-2');
+        $this->montador->tratar($linha, 'ajuste', 'o app pagou de novo');
+
+        $this->montador->desfazerTratamento($linha);
+
+        $linha->refresh();
+        $this->assertSame(SituacaoItemRepasse::JA_REPASSADO, $linha->situacao);
+        $this->assertNull($linha->tratamento);
+        $this->assertNull($linha->justificativa);
+    }
+
+    public function test_pre_carga_marca_ja_repassado_o_pedido_aceito_como_ajuste_em_outro_repasse(): void
+    {
+        $emPreparo = $this->pedidoRetirado(20.00, 'ATRASADO', atributos: ['status_externo' => StatusExternoPedido::EM_PREPARO]);
+        $primeiro = $this->repassePorPlanilha('2026-12-07', '2026-12-13', "pedido;bruto;comissao;liquido\nA-1;100,00;12,00;88,00\nA-2;50,00;6,00;44,00\nATRASADO;20,00;2,40;17,60\n");
+        $this->assertSame(SituacaoItemRepasse::DIVERGENTE, $this->linha($primeiro, 'ATRASADO')->situacao);
+        $this->montador->tratar($this->linha($primeiro, 'ATRASADO'), 'ajuste');
+        $this->confirmacao->confirmar($primeiro, $this->usuario);
+        $emPreparo->update(['status_externo' => StatusExternoPedido::RETIRADO]);
+
+        $segundo = $this->montador->montar($this->canal, '2026-12-07', '2026-12-13');
+
+        $linha = $this->linha($segundo, 'ATRASADO');
+        $this->assertSame(SituacaoItemRepasse::JA_REPASSADO, $linha->situacao);
+        $this->assertSame($primeiro->id, $linha->repasse_anterior_id);
+        $this->assertSame('20.00', $linha->valor_venda);
+        $segundo = $this->montador->informarTotais($segundo, 20.00, 2.40, 0, 17.60, today(), $this->banco)->repasse;
+        $this->expectException(RepasseAppException::class);
+        $this->expectExceptionMessage("Linhas já repassadas em outro repasse confirmado: ATRASADO (repasse #{$primeiro->id})");
+
+        $this->confirmacao->confirmar($segundo, $this->usuario);
+    }
+
+    public function test_pedido_aceito_como_ajuste_em_outro_repasse_depois_da_conferencia_bloqueia_no_lock(): void
+    {
+        $repasse = $this->repassePorTotais();
+        $outro = IntegracaoRepasse::factory()->doCanal($this->canal)->confirmado()->create();
+        IntegracaoRepasseItem::factory()->for($outro, 'repasse')->doPedidoExterno($this->segundo)->create([
+            'valor_venda' => null,
+            'situacao' => SituacaoItemRepasse::AJUSTADO,
+            'tratamento' => TratamentoItemRepasse::AJUSTE,
+        ]);
+
+        $this->assertBloqueia($repasse, "Pedidos que já entraram em outro repasse confirmado: A-2 (repasse #{$outro->id}). Tire-os deste repasse.");
     }
 
     public function test_ajuste_contra_sai_como_despesa_no_plano_da_comissao_ou_no_configurado(): void

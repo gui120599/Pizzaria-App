@@ -4,6 +4,7 @@ namespace App\Services\Integracao\Repasses;
 
 use App\Enums\Financeiro\TipoMovimentacao;
 use App\Enums\FormaPagamento;
+use App\Enums\SituacaoItemRepasse;
 use App\Enums\StatusLancamento;
 use App\Enums\StatusRepasseApp;
 use App\Enums\TipoLancamento;
@@ -51,13 +52,20 @@ use Illuminate\Support\Str;
  * ajuste a favor usa o plano de receita da forma do canal (a mesma receita
  * das vendas) e o ajuste contra usa o plano de despesa da comissão.
  *
- * **Bloqueios** (pendencias()): divergência sem tratamento; sem data do
+ * **Bloqueios** (pendencias()): nenhum pedido do ERP no repasse; divergência
+ * sem tratamento (a linha já repassada em outro repasse confirmado tem
+ * mensagem própria); pedido ou id do app já levado por outro repasse
+ * confirmado depois da conferência (RepassesAnteriores); sem data do
  * crédito ou conta de destino; forma do canal sem conta financeira; plano
  * faltando para comissão, taxas ou ajustes; soma que não fecha (bruto −
  * comissão − taxas ± ajustes ≠ líquido, tolerância de R$ 0,01); líquido não
  * positivo; pedido já em outro repasse; pedido que deixou de estar retirado
  * ou concluído; e, pelo risco da §6, pedido sem venda, venda sem sessão ou
  * sessão de caixa ainda não contabilizada (lista quais).
+ *
+ * **Avisos** (avisos(), não bloqueiam): linha já repassada aceita de novo
+ * como ajuste, com a justificativa; ajustes a favor acima de
+ * AJUSTE_A_FAVOR_ALERTA_PERCENTUAL da venda dos pedidos.
  *
  * **Estornar:** reverte a transferência (MovimentacaoService::estornar),
  * estorna a baixa dos títulos (Lancamento::estornarPagamento) e os deixa
@@ -72,6 +80,9 @@ class ConfirmacaoRepasse
 
     /** Quantos ids de pedido listar numa mensagem antes de resumir. */
     private const IDS_POR_MENSAGEM = 10;
+
+    /** Acima deste percentual da venda dos pedidos, os ajustes a favor viram aviso. */
+    public const AJUSTE_A_FAVOR_ALERTA_PERCENTUAL = 5;
 
     public function __construct(
         private readonly MovimentacaoService $movimentacoes,
@@ -99,6 +110,43 @@ class ConfirmacaoRepasse
             ->get();
 
         return $this->bloqueios($repasse, $pedidos);
+    }
+
+    /**
+     * O que merece atenção antes de confirmar, sem impedir (modal da
+     * confirmação): linhas já repassadas aceitas de novo como ajuste e
+     * ajustes a favor altos em relação à venda dos pedidos.
+     *
+     * @return list<string>
+     */
+    public function avisos(IntegracaoRepasse $repasse): array
+    {
+        $repasse = $repasse->fresh('itens');
+        $avisos = [];
+
+        foreach ($repasse->itens->filter->estaNoRepasse()->filter->jaRepassadoJustificado() as $item) {
+            $avisos[] = sprintf(
+                'A linha %s já entrou no repasse #%d e foi aceita de novo como ajuste (R$ %s). Justificativa: "%s".',
+                $item->id_externo,
+                $item->repasse_anterior_id,
+                self::moeda($item->ajusteEmCentavos()),
+                $item->justificativa,
+            );
+        }
+
+        [$aFavor] = $this->ajustesSeparados($repasse);
+        $vendas = (int) $repasse->itens->filter->marcaPedido()->sum(static fn (IntegracaoRepasseItem $item): int => self::centavos($item->valor_venda));
+
+        if ($aFavor > 0 && $aFavor * 100 > $vendas * self::AJUSTE_A_FAVOR_ALERTA_PERCENTUAL) {
+            $avisos[] = sprintf(
+                'Os ajustes a favor (R$ %s) passam de %d%% da venda dos pedidos do repasse (R$ %s). Confira se o app não está pagando pedidos que o ERP já recebeu.',
+                self::moeda($aFavor),
+                self::AJUSTE_A_FAVOR_ALERTA_PERCENTUAL,
+                self::moeda($vendas),
+            );
+        }
+
+        return $avisos;
     }
 
     /**
@@ -264,17 +312,26 @@ class ConfirmacaoRepasse
         $forma = $canal->formaPagamento;
         $contaAReceber = $forma?->contaFinanceira;
 
-        if ($repasse->itens->filter->estaNoRepasse()->isEmpty()) {
-            $bloqueios[] = 'O repasse não tem nenhuma linha: monte o repasse com os pedidos do período.';
+        if ($repasse->itens->filter->marcaPedido()->isEmpty()) {
+            $bloqueios[] = 'O repasse não tem nenhum pedido do ERP.';
         }
 
-        $divergentes = $repasse->itens->filter->divergenteSemTratamento();
+        $semTratamento = $repasse->itens->filter->divergenteSemTratamento();
+        $jaRepassadas = $semTratamento->filter(static fn (IntegracaoRepasseItem $item): bool => $item->situacao === SituacaoItemRepasse::JA_REPASSADO);
+        $divergentes = $semTratamento->diff($jaRepassadas);
 
         if ($divergentes->isNotEmpty()) {
             $bloqueios[] = sprintf(
                 'Há %s sem tratamento (%s): aceite como ajuste ou tire do repasse.',
                 $divergentes->count() === 1 ? '1 divergência' : "{$divergentes->count()} divergências",
                 self::lista($divergentes->pluck('id_externo')),
+            );
+        }
+
+        if ($jaRepassadas->isNotEmpty()) {
+            $bloqueios[] = sprintf(
+                'Linhas já repassadas em outro repasse confirmado: %s. Tire-as do repasse; só aceite como ajuste, com a justificativa, se o app pagou de novo.',
+                self::lista($jaRepassadas->map(static fn (IntegracaoRepasseItem $item): string => "{$item->id_externo} (repasse #{$item->repasse_anterior_id})")),
             );
         }
 
@@ -340,9 +397,10 @@ class ConfirmacaoRepasse
     }
 
     /**
-     * Pedidos que não podem ser marcados agora: corrida com outro repasse,
-     * status que mudou e o risco da §6 (a venda ainda não está na conta
-     * "A receber").
+     * Pedidos que não podem ser marcados agora: corrida com outro repasse
+     * (o pedido marcado ou o id do app aceito como ajuste num repasse
+     * confirmado depois da conferência), status que mudou e o risco da §6
+     * (a venda ainda não está na conta "A receber").
      *
      * @param  Collection<int, PedidoExterno>  $pedidos
      * @return list<string>
@@ -350,7 +408,7 @@ class ConfirmacaoRepasse
     private function bloqueiosDosPedidos(IntegracaoRepasse $repasse, Collection $pedidos): array
     {
         $pedidos = $pedidos->keyBy('id');
-        $jaRepassados = [];
+        $jaRepassados = $this->repassadosDepoisDaConferencia($repasse);
         $foraDoRepasse = [];
         $semVenda = [];
         $semSessao = [];
@@ -362,7 +420,7 @@ class ConfirmacaoRepasse
             if ($pedidoExterno === null) {
                 $foraDoRepasse[] = $item->id_externo;
             } elseif ($pedidoExterno->repasse_id !== null && $pedidoExterno->repasse_id !== $repasse->id) {
-                $jaRepassados[] = "{$item->id_externo} (repasse #{$pedidoExterno->repasse_id})";
+                $jaRepassados[$item->id] = "{$item->id_externo} (repasse #{$pedidoExterno->repasse_id})";
             } elseif (! PrevisaoRepasse::entraNoRepasse($pedidoExterno)) {
                 $foraDoRepasse[] = $item->id_externo;
             } elseif ($pedidoExterno->pedido?->pedido_venda_id === null) {
@@ -377,6 +435,7 @@ class ConfirmacaoRepasse
         $bloqueios = [];
 
         if ($jaRepassados !== []) {
+            ksort($jaRepassados);
             $bloqueios[] = 'Pedidos que já entraram em outro repasse confirmado: '.self::lista($jaRepassados).'. Tire-os deste repasse.';
         }
 
@@ -406,6 +465,36 @@ class ConfirmacaoRepasse
         }
 
         return $bloqueios;
+    }
+
+    /**
+     * Linhas no repasse cujo pedido ou id do app já foi levado por outro
+     * repasse confirmado e que a conferência não marcou como `ja_repassado`
+     * (o outro repasse foi confirmado depois). A linha já repassada aceita
+     * como ajuste com justificativa passa.
+     *
+     * @return array<int, string> id da linha => "id do app (repasse #N)"
+     */
+    private function repassadosDepoisDaConferencia(IntegracaoRepasse $repasse): array
+    {
+        $linhas = $repasse->itens->filter->estaNoRepasse()->reject->ehDiferencaDeTotal();
+        $anteriores = RepassesAnteriores::buscar(
+            $repasse->canal_id,
+            $repasse->id,
+            $linhas->pluck('pedido_externo_id')->filter()->map(static fn (mixed $id): int => (int) $id)->values()->all(),
+            $linhas->map(static fn (IntegracaoRepasseItem $item): string => (string) $item->id_externo)->values()->all(),
+        );
+        $repassados = [];
+
+        foreach ($linhas as $item) {
+            $anterior = $anteriores->de($item->pedido_externo_id, (string) $item->id_externo);
+
+            if ($anterior !== null && $item->situacao !== SituacaoItemRepasse::JA_REPASSADO && ! $item->jaRepassadoJustificado()) {
+                $repassados[$item->id] = "{$item->id_externo} (repasse #{$anterior})";
+            }
+        }
+
+        return $repassados;
     }
 
     /**
