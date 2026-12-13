@@ -54,6 +54,7 @@ class Lancamento extends Model
         'taxa_adquirente',
         'recebivel_id',
         'repasse_id',
+        'integracao_repasse_id',
         'adiantamento_id',
         'numero_documento',
         'valor',
@@ -199,6 +200,17 @@ class Lancamento extends Model
     public function repasse(): BelongsTo
     {
         return $this->belongsTo(Repasse::class, 'repasse_id')->withTrashed();
+    }
+
+    /**
+     * Repasse de app de delivery que gerou este título (comissão e taxas ou
+     * ajuste, ConfirmacaoRepasse). Não confundir com `repasse()`, do ponto.
+     *
+     * @return BelongsTo<IntegracaoRepasse, $this>
+     */
+    public function integracaoRepasse(): BelongsTo
+    {
+        return $this->belongsTo(IntegracaoRepasse::class, 'integracao_repasse_id');
     }
 
     /** Adiantamento/vale do módulo de ponto que gerou este título (nasce pago). */

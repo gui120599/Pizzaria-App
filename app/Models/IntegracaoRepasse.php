@@ -16,8 +16,13 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * extrato; os pedidos incluídos ficam em `pedidos_externos.repasse_id` e cada
  * linha conferida em `integracao_repasse_itens`.
  *
- * Quem confirma e estorna (e quando) é gravado pelo serviço da confirmação, e
- * por isso fica fora do $fillable.
+ * Quem confirma e estorna (e quando) e a transferência do líquido são
+ * gravados pelo serviço da confirmação, e por isso ficam fora do $fillable.
+ *
+ * **Valores (Tarefa 2):** `valor_bruto_informado` é o bruto como o app
+ * informou; `valor_bruto` é o bruto conferido = informado − `valor_ajustes`
+ * (a parte que bate com as vendas do ERP). A soma da D60 fecha com ele:
+ * `valor_bruto − valor_comissao − valor_taxas + valor_ajustes = valor_liquido`.
  */
 class IntegracaoRepasse extends Model
 {
@@ -33,6 +38,7 @@ class IntegracaoRepasse extends Model
         'data_credito',
         'conta_destino_id',
         'valor_bruto',
+        'valor_bruto_informado',
         'valor_comissao',
         'valor_taxas',
         'valor_ajustes',
@@ -55,6 +61,7 @@ class IntegracaoRepasse extends Model
             'periodo_fim' => 'date',
             'data_credito' => 'date',
             'valor_bruto' => 'decimal:2',
+            'valor_bruto_informado' => 'decimal:2',
             'valor_comissao' => 'decimal:2',
             'valor_taxas' => 'decimal:2',
             'valor_ajustes' => 'decimal:2',
@@ -92,6 +99,21 @@ class IntegracaoRepasse extends Model
     public function pedidosExternos(): HasMany
     {
         return $this->hasMany(PedidoExterno::class, 'repasse_id');
+    }
+
+    /**
+     * Títulos gerados na confirmação (comissão e taxas, ajustes), D60.
+     *
+     * @return HasMany<Lancamento, $this>
+     */
+    public function lancamentos(): HasMany
+    {
+        return $this->hasMany(Lancamento::class, 'integracao_repasse_id');
+    }
+
+    public function ehRascunho(): bool
+    {
+        return $this->status === StatusRepasseApp::RASCUNHO;
     }
 
     /** @return BelongsTo<User, $this> */

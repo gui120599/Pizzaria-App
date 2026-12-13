@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\SituacaoItemRepasse;
+use App\Enums\TratamentoItemRepasse;
 use Database\Factories\IntegracaoRepasseItemFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -13,11 +14,25 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * informou (`id_externo` e valores) ao lado do valor de venda no ERP
  * (`valor_venda`, retrato da conferência). `pedido_externo_id` é nulo quando o
  * pedido do extrato não existe no ERP.
+ *
+ * **Regras da conferência (Tarefa 2, MontadorRepasse):**
+ * - `valor_venda` nulo = o ERP não tem a receber por essa linha (pedido não
+ *   encontrado, cancelado ou recusado, ainda em andamento ou já repassado em
+ *   outro repasse confirmado). Só linha com `valor_venda` marca o pedido na
+ *   confirmação;
+ * - a linha `id_externo` = ID_DIFERENCA_TOTAL (sem pedido) é a divergência
+ *   de total do modo por totais: `valor_bruto` é o bruto digitado e
+ *   `valor_venda` a soma das vendas dos pedidos;
+ * - `comissao_prevista`, `taxa_prevista` e `liquido_previsto` são a previsão
+ *   do pedido (PrevisaoRepasse), base do aviso de comissão diferente.
  */
 class IntegracaoRepasseItem extends Model
 {
     /** @use HasFactory<IntegracaoRepasseItemFactory> */
     use HasFactory;
+
+    /** `id_externo` da linha que representa a divergência de total (modo por totais). */
+    public const ID_DIFERENCA_TOTAL = '(diferença de total)';
 
     protected $table = 'integracao_repasse_itens';
 
@@ -29,6 +44,9 @@ class IntegracaoRepasseItem extends Model
         'valor_comissao',
         'valor_liquido',
         'valor_venda',
+        'comissao_prevista',
+        'taxa_prevista',
+        'liquido_previsto',
         'situacao',
         'tratamento',
     ];
@@ -40,7 +58,11 @@ class IntegracaoRepasseItem extends Model
             'valor_comissao' => 'decimal:2',
             'valor_liquido' => 'decimal:2',
             'valor_venda' => 'decimal:2',
+            'comissao_prevista' => 'decimal:2',
+            'taxa_prevista' => 'decimal:2',
+            'liquido_previsto' => 'decimal:2',
             'situacao' => SituacaoItemRepasse::class,
+            'tratamento' => TratamentoItemRepasse::class,
         ];
     }
 
@@ -54,5 +76,45 @@ class IntegracaoRepasseItem extends Model
     public function pedidoExterno(): BelongsTo
     {
         return $this->belongsTo(PedidoExterno::class, 'pedido_externo_id');
+    }
+
+    public function ehDiferencaDeTotal(): bool
+    {
+        return $this->pedido_externo_id === null && $this->id_externo === self::ID_DIFERENCA_TOTAL;
+    }
+
+    /** A linha conta nos totais do repasse (não foi tirada). */
+    public function estaNoRepasse(): bool
+    {
+        return $this->tratamento !== TratamentoItemRepasse::REMOVIDO;
+    }
+
+    /** Divergência que ainda exige tratamento antes de confirmar (D59). */
+    public function divergenteSemTratamento(): bool
+    {
+        return $this->tratamento === null && in_array($this->situacao, [
+            SituacaoItemRepasse::DIVERGENTE,
+            SituacaoItemRepasse::NAO_ENCONTRADO,
+            SituacaoItemRepasse::CANCELADO_COBRADO,
+        ], true);
+    }
+
+    /** A confirmação grava o `repasse_id` no pedido desta linha. */
+    public function marcaPedido(): bool
+    {
+        return $this->pedido_externo_id !== null && $this->valor_venda !== null && $this->estaNoRepasse();
+    }
+
+    /**
+     * Ajuste aceito, em centavos: bruto informado − venda do ERP (zero quando
+     * o ERP não tem a receber). Positivo = a favor da loja.
+     */
+    public function ajusteEmCentavos(): int
+    {
+        if ($this->tratamento !== TratamentoItemRepasse::AJUSTE) {
+            return 0;
+        }
+
+        return (int) round((float) $this->valor_bruto * 100) - (int) round((float) $this->valor_venda * 100);
     }
 }

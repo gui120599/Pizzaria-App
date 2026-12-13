@@ -57,6 +57,33 @@ class CanalIntegracao extends Model
     /** Chave em `configuracoes` do avanço automático dos pedidos de teste (D47). */
     public const CONFIG_SIMULACAO_AUTOMATICA = 'simulacao_automatica';
 
+    /**
+     * Chave em `configuracoes` do mapeamento das colunas da planilha de
+     * repasse do app (D58): campo => nome do cabeçalho. Ver repasseColunas().
+     */
+    public const CONFIG_REPASSE_COLUNAS = 'repasse_colunas';
+
+    /**
+     * Chaves em `configuracoes` dos planos dos ajustes de repasse (D59),
+     * opcionais: sem elas, o ajuste a favor usa o plano de receita da forma do
+     * canal e o ajuste contra usa o plano de despesa da comissão.
+     */
+    public const CONFIG_PLANO_RECEITA_AJUSTE = 'repasse_plano_receita_ajuste_id';
+
+    public const CONFIG_PLANO_DESPESA_AJUSTE = 'repasse_plano_despesa_ajuste_id';
+
+    /**
+     * Cabeçalhos padrão da planilha de repasse. A comparação ignora
+     * maiúsculas, acentos, espaços e pontuação: "Comissão (R$)" casa com
+     * "comissao". O canal sobrescreve só as chaves que quiser.
+     */
+    public const REPASSE_COLUNAS_PADRAO = [
+        'id_externo' => 'pedido',
+        'bruto' => 'bruto',
+        'comissao' => 'comissao',
+        'liquido' => 'liquido',
+    ];
+
     protected function casts(): array
     {
         return [
@@ -178,6 +205,38 @@ class CanalIntegracao extends Model
     public function simulacaoAutomaticaLigada(): bool
     {
         return (bool) ($this->configuracoes[self::CONFIG_SIMULACAO_AUTOMATICA] ?? true);
+    }
+
+    /**
+     * Mapeamento das colunas da planilha de repasse: o padrão com o que o
+     * canal configurou por cima (valores vazios ficam no padrão).
+     *
+     * @return array{id_externo: string, bruto: string, comissao: string, liquido: string}
+     */
+    public function repasseColunas(): array
+    {
+        $configurado = array_filter(
+            (array) ($this->configuracoes[self::CONFIG_REPASSE_COLUNAS] ?? []),
+            static fn (mixed $cabecalho): bool => is_string($cabecalho) && trim($cabecalho) !== '',
+        );
+
+        return array_merge(self::REPASSE_COLUNAS_PADRAO, array_intersect_key($configurado, self::REPASSE_COLUNAS_PADRAO));
+    }
+
+    /** Plano de receita do ajuste a favor (D59): o configurado ou o da forma do canal. */
+    public function planoReceitaAjusteRepasseId(): ?int
+    {
+        $configurado = $this->configuracoes[self::CONFIG_PLANO_RECEITA_AJUSTE] ?? null;
+
+        return filled($configurado) ? (int) $configurado : $this->formaPagamento?->plano_receita_id;
+    }
+
+    /** Plano de despesa do ajuste contra (D59): o configurado ou o da comissão. */
+    public function planoDespesaAjusteRepasseId(): ?int
+    {
+        $configurado = $this->configuracoes[self::CONFIG_PLANO_DESPESA_AJUSTE] ?? null;
+
+        return filled($configurado) ? (int) $configurado : $this->plano_despesa_comissao_id;
     }
 
     /** @return BelongsTo<OpcoesPagamento, $this> */
