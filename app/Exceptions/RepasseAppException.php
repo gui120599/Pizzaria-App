@@ -24,6 +24,11 @@ class RepasseAppException extends RuntimeException
         return $excecao;
     }
 
+    public static function rascunhoJaExiste(int $repasseId): self
+    {
+        return new self("Já existe o rascunho #{$repasseId} deste canal e período: abra-o e use \"Refazer conferência\".");
+    }
+
     public static function naoEhRascunho(string $status): self
     {
         return new self("Este repasse está {$status} e não pode ser alterado. Para corrigir um repasse confirmado, estorne e monte de novo.");

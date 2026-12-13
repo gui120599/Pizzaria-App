@@ -28,7 +28,8 @@ use Illuminate\Support\Str;
  * (PrevisaoRepasse::entraNoRepasse: retirado ou concluído, com pedido no
  * ERP), com `created_at` no período e ainda sem `repasse_id`. Uma linha por
  * pedido, `conferido`, com o valor da venda (retrato) e a previsão. Montar de
- * novo recomeça a conferência: apaga as linhas e os valores informados.
+ * novo o rascunho dado recomeça a conferência: apaga as linhas e os valores
+ * informados. Um segundo rascunho do mesmo canal e período é recusado.
  * Pedido em outro rascunho também é pré-carregado: quem chega primeiro na
  * confirmação leva, e o outro é bloqueado (ConfirmacaoRepasse).
  *
@@ -97,9 +98,10 @@ class MontadorRepasse
     ) {}
 
     /**
-     * Cria o rascunho do canal no período (ou recomeça o rascunho dado, ou o
-     * rascunho que já existe para o mesmo canal e período) com os pedidos
-     * pré-carregados. A conta de destino nasce com a sugestão do canal.
+     * Cria o rascunho do canal no período (ou recomeça o rascunho dado, no
+     * "Refazer conferência") com os pedidos pré-carregados. Sem `$repasse`,
+     * recusa quando já existe um rascunho do mesmo canal e período. A conta
+     * de destino nasce com a sugestão do canal.
      *
      * @throws RepasseAppException
      */
@@ -386,21 +388,25 @@ class MontadorRepasse
     }
 
     /**
+     * Comissão e taxas informadas × as previstas (comissão + taxa fixa por
+     * pedido, o mesmo número da prévia do novo repasse). Na planilha, a
+     * comissão e as taxas de cada linha são bruto − líquido.
+     *
      * @param  Collection<int, IntegracaoRepasseItem>  $comPedido
      */
     private function avisoDaComissao(IntegracaoRepasse $repasse, Collection $comPedido): ?string
     {
-        $prevista = $comPedido->sum(static fn (IntegracaoRepasseItem $item): int => self::centavos($item->comissao_prevista));
+        $prevista = $comPedido->sum(static fn (IntegracaoRepasseItem $item): int => self::centavos($item->comissao_prevista) + self::centavos($item->taxa_prevista));
         $informada = $repasse->modo === ModoRepasseApp::PLANILHA
-            ? $comPedido->sum(static fn (IntegracaoRepasseItem $item): int => self::centavos($item->valor_comissao))
-            : self::centavos($repasse->valor_comissao);
+            ? $comPedido->sum(static fn (IntegracaoRepasseItem $item): int => self::centavos($item->valor_bruto) - self::centavos($item->valor_liquido))
+            : self::centavos($repasse->valor_comissao) + self::centavos($repasse->valor_taxas);
 
         if (abs($informada - $prevista) <= self::TOLERANCIA_CENTAVOS) {
             return null;
         }
 
         return sprintf(
-            'A comissão informada (R$ %s) é diferente da prevista pelas condições do canal (R$ %s), diferença de R$ %s. Confira o percentual do canal ou o extrato do app.',
+            'A comissão e as taxas informadas (R$ %s) são diferentes das previstas pelas condições do canal (comissão e taxas previstas: R$ %s), diferença de R$ %s. Confira o percentual e a taxa fixa do canal ou o extrato do app.',
             self::moeda($informada),
             self::moeda($prevista),
             self::moeda($informada - $prevista),
@@ -618,6 +624,22 @@ class MontadorRepasse
             ->get();
     }
 
+    /**
+     * O rascunho que já existe para o canal e o período exatos, se houver
+     * (o novo repasse não cria outro: abre-se o existente).
+     */
+    public function rascunhoDoPeriodo(CanalIntegracao $canal, CarbonInterface|string $inicio, CarbonInterface|string $fim, bool $travar = false): ?IntegracaoRepasse
+    {
+        return IntegracaoRepasse::query()
+            ->where('canal_id', $canal->id)
+            ->where('status', StatusRepasseApp::RASCUNHO)
+            ->whereDate('periodo_inicio', CarbonImmutable::parse($inicio)->toDateString())
+            ->whereDate('periodo_fim', CarbonImmutable::parse($fim)->toDateString())
+            ->when($travar, fn ($query) => $query->lockForUpdate())
+            ->orderBy('id')
+            ->first();
+    }
+
     /** @throws RepasseAppException */
     private function rascunhoParaMontar(CanalIntegracao $canal, CarbonImmutable $inicio, CarbonImmutable $fim, ?IntegracaoRepasse $repasse): IntegracaoRepasse
     {
@@ -631,15 +653,13 @@ class MontadorRepasse
             return $repasse;
         }
 
-        $existente = IntegracaoRepasse::query()
-            ->where('canal_id', $canal->id)
-            ->where('status', StatusRepasseApp::RASCUNHO)
-            ->whereDate('periodo_inicio', $inicio->toDateString())
-            ->whereDate('periodo_fim', $fim->toDateString())
-            ->lockForUpdate()
-            ->first();
+        $existente = $this->rascunhoDoPeriodo($canal, $inicio, $fim, travar: true);
 
-        return $existente ?? IntegracaoRepasse::create([
+        if ($existente !== null) {
+            throw RepasseAppException::rascunhoJaExiste($existente->id);
+        }
+
+        return IntegracaoRepasse::create([
             'canal_id' => $canal->id,
             'periodo_inicio' => $inicio->toDateString(),
             'periodo_fim' => $fim->toDateString(),

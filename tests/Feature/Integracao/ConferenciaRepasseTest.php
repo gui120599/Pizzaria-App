@@ -117,17 +117,27 @@ class ConferenciaRepasseTest extends TestCase
         $this->assertNull($linha->valor_bruto);
     }
 
-    public function test_montar_de_novo_o_mesmo_periodo_recomeca_o_mesmo_rascunho(): void
+    public function test_novo_rascunho_do_mesmo_canal_e_periodo_e_recusado_e_o_existente_se_remonta(): void
     {
         $this->pedidoRetirado(100.00, 'A-1');
         $primeiro = $this->montarSemana();
         $this->montador->informarTotais($primeiro, 100.00, 12.00, 0, 88.00, today(), $this->banco);
         $this->pedidoRetirado(50.00, 'A-2');
 
-        $segundo = $this->montarSemana();
+        try {
+            $this->montarSemana();
+            $this->fail('Montou um segundo rascunho do mesmo canal e período.');
+        } catch (RepasseAppException $erro) {
+            $this->assertSame("Já existe o rascunho #{$primeiro->id} deste canal e período: abra-o e use \"Refazer conferência\".", $erro->getMessage());
+        }
 
+        $this->assertSame('100.00', $primeiro->fresh()->valor_bruto_informado, 'A recusa não mexeu no rascunho existente.');
+        $this->assertNotNull($this->montador->montar($this->canal, '2026-12-08', '2026-12-13'), 'Outro período do mesmo canal pode.');
+
+        $segundo = $this->montador->montar($this->canal, '2026-12-07', '2026-12-13', $primeiro);
         $this->assertTrue($segundo->is($primeiro));
-        $this->assertSame(1, IntegracaoRepasse::count());
+
+        $this->assertSame(2, IntegracaoRepasse::count(), 'O rascunho de 07 a 13/12 e o de 08 a 13/12.');
         $this->assertCount(2, $segundo->itens);
         $this->assertNull($segundo->valor_bruto_informado);
         $this->assertSame('0.00', $segundo->valor_liquido);
@@ -142,7 +152,7 @@ class ConferenciaRepasseTest extends TestCase
 
         $repasse = $resultado->repasse;
         $this->assertSame(0, $resultado->divergencias);
-        $this->assertSame([], $resultado->avisos);
+        $this->assertSame(['A comissão e as taxas informadas (R$ 20,00) são diferentes das previstas pelas condições do canal (comissão e taxas previstas: R$ 18,00), diferença de R$ 2,00. Confira o percentual e a taxa fixa do canal ou o extrato do app.'], $resultado->avisos);
         $this->assertSame('150.00', $repasse->valor_bruto_informado);
         $this->assertSame('150.00', $repasse->valor_bruto);
         $this->assertSame('18.00', $repasse->valor_comissao);
@@ -256,8 +266,38 @@ class ConferenciaRepasseTest extends TestCase
 
         $this->assertSame(0, $resultado->divergencias);
         $this->assertCount(1, $resultado->avisos);
-        $this->assertStringContainsString('comissão informada (R$ 15,00) é diferente da prevista', $resultado->avisos[0]);
-        $this->assertStringContainsString('R$ 12,00', $resultado->avisos[0]);
+        $this->assertStringContainsString('A comissão e as taxas informadas (R$ 15,00) são diferentes das previstas', $resultado->avisos[0]);
+        $this->assertStringContainsString('comissão e taxas previstas: R$ 12,00', $resultado->avisos[0]);
+    }
+
+    public function test_comissao_e_taxas_previstas_incluem_a_taxa_fixa_como_na_previa(): void
+    {
+        $this->canal->update(['taxa_fixa_pedido' => 1.00]);
+        $this->pedidoRetirado(100.00, 'A-1');
+
+        $resultado = $this->montador->informarTotais($this->montarSemana(), 100.00, 12.00, 1.00, 87.00, today(), $this->banco);
+
+        $this->assertSame([], $resultado->avisos);
+
+        $caminho = $this->csv([['pedido', 'bruto', 'comissao', 'liquido'], ['A-1', '100,00', '12,00', '87,00']]);
+        $this->assertSame([], $this->montador->importarPlanilha($resultado->repasse, $caminho)->avisos);
+    }
+
+    public function test_planilha_ignora_a_linha_de_total(): void
+    {
+        $this->pedidoRetirado(100.00, 'A-1');
+        $caminho = $this->csv([
+            ['pedido', 'bruto', 'comissao', 'liquido'],
+            ['A-1', '100,00', '12,00', '88,00'],
+            ['Total', '100,00', '12,00', '88,00'],
+            ['TOTAIS', '100,00', '12,00', '88,00'],
+            ['Total geral', '100,00', '12,00', '88,00'],
+        ]);
+
+        $resultado = $this->montador->importarPlanilha($this->montarSemana(), $caminho);
+
+        $this->assertSame(['A-1'], $resultado->repasse->itens->pluck('id_externo')->all());
+        $this->assertSame('100.00', $resultado->repasse->valor_bruto_informado);
     }
 
     public function test_por_totais_recusa_valor_negativo(): void

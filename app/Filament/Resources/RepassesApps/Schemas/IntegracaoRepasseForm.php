@@ -4,6 +4,7 @@ namespace App\Filament\Resources\RepassesApps\Schemas;
 
 use App\Enums\ModoRepasseApp;
 use App\Filament\Resources\CanaisIntegracao\Schemas\CanalIntegracaoForm;
+use App\Filament\Resources\RepassesApps\IntegracaoRepasseResource;
 use App\Filament\Resources\RepassesApps\Support\ExtratoDoRepasse;
 use App\Models\CanalIntegracao;
 use App\Models\IntegracaoRepasse;
@@ -83,6 +84,18 @@ class IntegracaoRepasseForm
                     TextEntry::make('previa')
                         ->label('Pedidos sem repasse no período')
                         ->state(fn (Get $get): string => self::previa($get('canal_id'), $get('periodo_inicio'), $get('periodo_fim'))),
+
+                    TextEntry::make('rascunho_existente')
+                        ->label('Rascunho deste período')
+                        ->state(fn (Get $get): ?string => ($rascunho = self::rascunhoExistente($get('canal_id'), $get('periodo_inicio'), $get('periodo_fim'))) === null
+                            ? null
+                            : "Já existe o rascunho #{$rascunho->id} deste canal e período: abra-o para continuar a conferência.")
+                        ->url(fn (Get $get): ?string => ($rascunho = self::rascunhoExistente($get('canal_id'), $get('periodo_inicio'), $get('periodo_fim'))) === null
+                            ? null
+                            : IntegracaoRepasseResource::getUrl('view', ['record' => $rascunho]))
+                        ->color('warning')
+                        ->icon('heroicon-o-exclamation-triangle')
+                        ->visible(fn (Get $get): bool => self::rascunhoExistente($get('canal_id'), $get('periodo_inicio'), $get('periodo_fim')) !== null),
                 ]),
 
             Step::make('Extrato')
@@ -179,10 +192,45 @@ class IntegracaoRepasseForm
     }
 
     /**
-     * Por que o período não pode virar repasse (a etapa 1 não avança): sem
-     * pedido concluído sem repasse no período, não há o que repassar.
+     * Por que o período não pode virar repasse (a etapa 1 não avança): já
+     * existe o rascunho do canal e período (abre-se o existente), ou não há
+     * pedido concluído sem repasse no período.
      */
     public static function motivoParaNaoMontar(mixed $canalId, mixed $inicio, mixed $fim): ?string
+    {
+        $periodo = self::periodoValido($canalId, $inicio, $fim);
+
+        if ($periodo === null) {
+            return null;
+        }
+
+        [$canal, $inicio, $fim] = $periodo;
+        $montador = app(MontadorRepasse::class);
+        $rascunho = $montador->rascunhoDoPeriodo($canal, $inicio, $fim);
+
+        if ($rascunho !== null) {
+            return "Já existe o rascunho #{$rascunho->id} deste canal e período: abra-o pelo link abaixo em vez de criar outro.";
+        }
+
+        return $montador->pedidosDoPeriodo($canal, $inicio, $fim)->isEmpty()
+            ? 'Nenhum pedido concluído sem repasse no período: não há o que repassar. Escolha outro período.'
+            : null;
+    }
+
+    /** O rascunho que já existe para o canal e o período escolhidos. */
+    public static function rascunhoExistente(mixed $canalId, mixed $inicio, mixed $fim): ?IntegracaoRepasse
+    {
+        $periodo = self::periodoValido($canalId, $inicio, $fim);
+
+        return $periodo === null ? null : app(MontadorRepasse::class)->rascunhoDoPeriodo(...$periodo);
+    }
+
+    /**
+     * Canal e período escolhidos, quando completos e válidos.
+     *
+     * @return array{CanalIntegracao, CarbonImmutable, CarbonImmutable}|null
+     */
+    private static function periodoValido(mixed $canalId, mixed $inicio, mixed $fim): ?array
     {
         $canal = blank($canalId) ? null : CanalIntegracao::find($canalId);
 
@@ -197,13 +245,7 @@ class IntegracaoRepasseForm
             return null;
         }
 
-        if ($fim->lt($inicio)) {
-            return null;
-        }
-
-        return app(MontadorRepasse::class)->pedidosDoPeriodo($canal, $inicio, $fim)->isEmpty()
-            ? 'Nenhum pedido concluído sem repasse no período: não há o que repassar. Escolha outro período.'
-            : null;
+        return $fim->lt($inicio) ? null : [$canal, $inicio, $fim];
     }
 
     /** Resumo da pré-carga, sem gravar: quantos pedidos, venda, comissão e líquido previstos. */
@@ -233,7 +275,7 @@ class IntegracaoRepasseForm
         }
 
         return sprintf(
-            '%d %s: venda R$ %s, comissão prevista R$ %s, líquido previsto R$ %s.',
+            '%d %s: venda R$ %s, comissão e taxas previstas R$ %s, líquido previsto R$ %s.',
             $totais->quantidade,
             $totais->quantidade === 1 ? 'pedido' : 'pedidos',
             self::moeda($totais->valorVenda),

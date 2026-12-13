@@ -10,6 +10,7 @@ use App\Filament\Resources\RepassesApps\Tables\IntegracaoRepassesTable;
 use App\Models\IntegracaoRepasse;
 use App\Models\Lancamento;
 use App\Models\MovimentacaoFinanceira;
+use App\Models\PedidoExterno;
 use App\Services\Integracao\Repasses\ConfirmacaoRepasse;
 use App\Services\Integracao\Repasses\MontadorRepasse;
 use Filament\Infolists\Components\RepeatableEntry;
@@ -25,6 +26,9 @@ use Filament\Schemas\Schema;
  */
 class IntegracaoRepasseInfolist
 {
+    /** Quantos ids de pedido pendente mostrar no card da conferência. */
+    private const IDS_PENDENTES = 10;
+
     public static function configure(Schema $schema): Schema
     {
         return $schema->components([
@@ -82,9 +86,7 @@ class IntegracaoRepasseInfolist
                         ->color(fn (int $state): string => $state > 0 ? 'danger' : 'success'),
                     TextEntry::make('pedidos_pendentes')
                         ->label('Pedidos do período que ficam para o próximo repasse')
-                        ->state(fn (IntegracaoRepasse $record): int => self::pedidosForaDoRepasse($record))
-                        ->badge()
-                        ->color('gray'),
+                        ->state(fn (IntegracaoRepasse $record): string => self::resumoDosPendentes(self::pedidosForaDoRepasse($record))),
                     TextEntry::make('soma')
                         ->label('Soma')
                         ->state(fn (IntegracaoRepasse $record): string => self::soma($record)),
@@ -159,16 +161,39 @@ class IntegracaoRepasseInfolist
         ]);
     }
 
-    /** Quantos pedidos do período, sem repasse, não estão marcados por nenhuma linha deste rascunho. */
-    public static function pedidosForaDoRepasse(IntegracaoRepasse $repasse): int
+    /**
+     * Ids do app dos pedidos do período, sem repasse, que nenhuma linha deste
+     * rascunho marca (ficam para o próximo repasse).
+     *
+     * @return list<string>
+     */
+    public static function pedidosForaDoRepasse(IntegracaoRepasse $repasse): array
     {
-        $marcados = $repasse->itens()->get()->filter->marcaPedido()->pluck('pedido_externo_id');
+        $marcados = $repasse->itens()->get()->filter->marcaPedido()->pluck('pedido_externo_id')->all();
 
         return app(MontadorRepasse::class)
             ->pedidosDoPeriodo($repasse->canal, $repasse->periodo_inicio, $repasse->periodo_fim)
-            ->pluck('id')
-            ->diff($marcados)
-            ->count();
+            ->reject(fn (PedidoExterno $pedidoExterno): bool => in_array($pedidoExterno->id, $marcados, true))
+            ->map(fn (PedidoExterno $pedidoExterno): string => (string) $pedidoExterno->id_externo)
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Quantidade e os ids do app (até IDS_PENDENTES, depois "e mais N").
+     *
+     * @param  list<string>  $ids
+     */
+    public static function resumoDosPendentes(array $ids): string
+    {
+        if ($ids === []) {
+            return 'Nenhum.';
+        }
+
+        $resto = count($ids) - self::IDS_PENDENTES;
+        $lista = implode(', ', array_slice($ids, 0, self::IDS_PENDENTES));
+
+        return count($ids).': '.($resto > 0 ? "{$lista} e mais {$resto}" : $lista).'.';
     }
 
     /** A conta da D60 com os valores do repasse: bruto − comissão − taxas + ajustes × líquido. */

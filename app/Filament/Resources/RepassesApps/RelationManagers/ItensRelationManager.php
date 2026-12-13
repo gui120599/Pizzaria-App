@@ -11,6 +11,7 @@ use App\Models\IntegracaoRepasseItem;
 use App\Services\Integracao\Repasses\MontadorRepasse;
 use Closure;
 use Filament\Actions\Action;
+use Filament\Actions\ActionGroup;
 use Filament\Forms\Components\Textarea;
 use Filament\Notifications\Notification;
 use Filament\Resources\RelationManagers\RelationManager;
@@ -77,7 +78,8 @@ class ItensRelationManager extends RelationManager
                 TextColumn::make('pedidoExterno.pedido_id')
                     ->label('Pedido no ERP')
                     ->formatStateUsing(fn (int|string $state): string => "#{$state}")
-                    ->placeholder('—'),
+                    ->placeholder('—')
+                    ->toggleable(isToggledHiddenByDefault: true),
 
                 TextColumn::make('valor_venda')
                     ->label('Venda no ERP')
@@ -95,7 +97,8 @@ class ItensRelationManager extends RelationManager
                     ->label('Comissão')
                     ->money('BRL')
                     ->placeholder('—')
-                    ->alignEnd(),
+                    ->alignEnd()
+                    ->toggleable(isToggledHiddenByDefault: true),
 
                 TextColumn::make('comissao_prevista')
                     ->label('Comissão prevista')
@@ -113,8 +116,8 @@ class ItensRelationManager extends RelationManager
                 TextColumn::make('tratamento')
                     ->label('Tratamento')
                     ->badge()
-                    ->color(fn (TratamentoItemRepasse $state): string => $state === TratamentoItemRepasse::AJUSTE ? 'info' : 'gray')
-                    ->formatStateUsing(fn (TratamentoItemRepasse $state): string => $state->label())
+                    ->state(fn (IntegracaoRepasseItem $record): ?string => $record->tratamento?->label() ?? ($record->ehArredondamento() ? 'Arredondamento automático' : null))
+                    ->color(fn (IntegracaoRepasseItem $record): string => $record->tratamento === TratamentoItemRepasse::REMOVIDO ? 'gray' : 'info')
                     ->placeholder('—'),
             ])
             ->filters([
@@ -126,29 +129,34 @@ class ItensRelationManager extends RelationManager
             ])
             ->headerActions([])
             ->recordActions([
-                $this->acaoDeTratamento('aceitarAjuste', 'Aceitar como ajuste', Heroicon::OutlinedCheck, 'info')
-                    ->visible(fn (IntegracaoRepasseItem $record): bool => $this->repasseEmRascunho() && $record->divergenteSemTratamento())
-                    ->modalDescription(fn (IntegracaoRepasseItem $record): string => self::descricaoAjuste($record))
-                    ->schema(fn (IntegracaoRepasseItem $record): array => $record->situacao === SituacaoItemRepasse::JA_REPASSADO ? [
-                        Textarea::make('justificativa')
-                            ->label('Justificativa')
-                            ->helperText('Por que aceitar de novo um pedido já repassado (por exemplo, "o app pagou de novo").')
-                            ->required()
-                            ->minLength(MontadorRepasse::JUSTIFICATIVA_MINIMA)
-                            ->maxLength(500)
-                            ->rows(2),
-                    ] : [])
-                    ->action($this->tratar(fn (MontadorRepasse $montador, IntegracaoRepasseItem $item, array $data) => $montador->tratar($item, TratamentoItemRepasse::AJUSTE, $data['justificativa'] ?? null), 'Diferença aceita como ajuste')),
+                ActionGroup::make([
+                    $this->acaoDeTratamento('aceitarAjuste', 'Aceitar como ajuste', Heroicon::OutlinedCheck, 'info')
+                        ->visible(fn (IntegracaoRepasseItem $record): bool => $this->repasseEmRascunho() && $record->divergenteSemTratamento())
+                        ->modalDescription(fn (IntegracaoRepasseItem $record): string => self::descricaoAjuste($record))
+                        ->schema(fn (IntegracaoRepasseItem $record): array => $record->situacao === SituacaoItemRepasse::JA_REPASSADO ? [
+                            Textarea::make('justificativa')
+                                ->label('Justificativa')
+                                ->helperText('Por que aceitar de novo um pedido já repassado (por exemplo, "o app pagou de novo").')
+                                ->required()
+                                ->minLength(MontadorRepasse::JUSTIFICATIVA_MINIMA)
+                                ->maxLength(500)
+                                ->rows(2),
+                        ] : [])
+                        ->action($this->tratar(fn (MontadorRepasse $montador, IntegracaoRepasseItem $item, array $data) => $montador->tratar($item, TratamentoItemRepasse::AJUSTE, $data['justificativa'] ?? null), 'Diferença aceita como ajuste')),
 
-                $this->acaoDeTratamento('tirarDoRepasse', 'Tirar do repasse', Heroicon::OutlinedMinusCircle, 'warning')
-                    ->visible(fn (IntegracaoRepasseItem $record): bool => $this->repasseEmRascunho() && $record->tratamento === null && ! $record->ehDiferencaDeTotal())
-                    ->modalDescription('A linha deixa de contar nos totais e o pedido fica pendente para o próximo repasse.')
-                    ->action($this->tratar(fn (MontadorRepasse $montador, IntegracaoRepasseItem $item) => $montador->tratar($item, 'remover'), 'Linha tirada do repasse')),
+                    $this->acaoDeTratamento('tirarDoRepasse', 'Tirar do repasse', Heroicon::OutlinedMinusCircle, 'warning')
+                        ->visible(fn (IntegracaoRepasseItem $record): bool => $this->repasseEmRascunho() && $record->tratamento === null && ! $record->ehDiferencaDeTotal())
+                        ->modalDescription('A linha deixa de contar nos totais e o pedido fica pendente para o próximo repasse.')
+                        ->action($this->tratar(fn (MontadorRepasse $montador, IntegracaoRepasseItem $item) => $montador->tratar($item, 'remover'), 'Linha tirada do repasse')),
 
-                $this->acaoDeTratamento('desfazerTratamento', 'Desfazer', Heroicon::OutlinedArrowUturnLeft, 'gray')
-                    ->visible(fn (IntegracaoRepasseItem $record): bool => $this->repasseEmRascunho() && $record->tratamento !== null)
-                    ->modalDescription('A linha volta à situação da conferência.')
-                    ->action($this->tratar(fn (MontadorRepasse $montador, IntegracaoRepasseItem $item) => $montador->desfazerTratamento($item), 'Tratamento desfeito')),
+                    $this->acaoDeTratamento('desfazerTratamento', 'Desfazer', Heroicon::OutlinedArrowUturnLeft, 'gray')
+                        ->visible(fn (IntegracaoRepasseItem $record): bool => $this->repasseEmRascunho() && $record->tratamento !== null)
+                        ->modalDescription('A linha volta à situação da conferência.')
+                        ->action($this->tratar(fn (MontadorRepasse $montador, IntegracaoRepasseItem $item) => $montador->desfazerTratamento($item), 'Tratamento desfeito')),
+                ])
+                    ->label('Tratar')
+                    ->icon(Heroicon::OutlinedEllipsisVertical)
+                    ->tooltip('Tratar a linha'),
             ]);
     }
 

@@ -13,6 +13,7 @@ use App\Filament\Resources\RepassesApps\Pages\CreateIntegracaoRepasse;
 use App\Filament\Resources\RepassesApps\Pages\ListIntegracaoRepasses;
 use App\Filament\Resources\RepassesApps\Pages\ViewIntegracaoRepasse;
 use App\Filament\Resources\RepassesApps\RelationManagers\ItensRelationManager;
+use App\Filament\Resources\RepassesApps\Schemas\IntegracaoRepasseInfolist;
 use App\Filament\Resources\RepassesApps\Support\ExtratoDoRepasse;
 use App\Models\CanalIntegracao;
 use App\Models\IntegracaoRepasse;
@@ -27,6 +28,7 @@ use App\Services\Integracao\Repasses\ConfirmacaoRepasse;
 use App\Services\Integracao\Repasses\MontadorRepasse;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\Testing\TestAction;
+use Filament\Tables\Filters\SelectFilter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -176,6 +178,7 @@ class RepassesAppsFilamentTest extends TestCase
     public function test_lista_mostra_os_repasses_e_filtra_por_canal_status_e_periodo(): void
     {
         $outroCanal = CanalIntegracao::factory()->create(['nome' => 'AppY']);
+        CanalIntegracao::factory()->emTeste()->create(['nome' => 'AppEmTeste']);
         $rascunho = IntegracaoRepasse::factory()->doCanal($this->canal)->create(['periodo_inicio' => '2026-12-07', 'periodo_fim' => '2026-12-13']);
         $confirmado = IntegracaoRepasse::factory()->doCanal($this->canal)->confirmado()->create(['periodo_inicio' => '2026-11-30', 'periodo_fim' => '2026-12-06']);
         $deOutroCanal = IntegracaoRepasse::factory()->doCanal($outroCanal)->create(['periodo_inicio' => '2026-11-01', 'periodo_fim' => '2026-11-07']);
@@ -185,6 +188,7 @@ class RepassesAppsFilamentTest extends TestCase
         Livewire::test(ListIntegracaoRepasses::class)
             ->assertCanSeeTableRecords([$rascunho, $confirmado, $deOutroCanal])
             ->assertTableColumnStateSet('comissao_e_taxas', 60.0, $rascunho)
+            ->assertTableFilterExists('canal_id', fn (SelectFilter $filtro): bool => $filtro->getOptions() === [$this->canal->id => 'AppX', $outroCanal->id => 'AppY'])
             ->filterTable('canal_id', $outroCanal->id)
             ->assertCanSeeTableRecords([$deOutroCanal])
             ->assertCanNotSeeTableRecords([$rascunho, $confirmado])
@@ -257,6 +261,44 @@ class RepassesAppsFilamentTest extends TestCase
             ->assertSee('Nenhum pedido concluído sem repasse no período: não há o que repassar.');
 
         $this->assertSame(0, IntegracaoRepasse::count());
+    }
+
+    public function test_novo_repasse_com_rascunho_do_mesmo_periodo_mostra_o_link_e_nao_cria_outro(): void
+    {
+        $existente = app(MontadorRepasse::class)->montar($this->canal, '2026-12-07', '2026-12-13');
+
+        Livewire::test(CreateIntegracaoRepasse::class)
+            ->fillForm([
+                'canal_id' => $this->canal->id,
+                'periodo_inicio' => '2026-12-07',
+                'periodo_fim' => '2026-12-13',
+                'modo' => ModoRepasseApp::TOTAIS->value,
+                'bruto' => '150,00',
+                'comissao' => '18,00',
+                'taxas' => '0,00',
+                'liquido' => '132,00',
+                'data_credito' => '2026-12-14',
+                'conta_destino_id' => $this->banco->id,
+            ])
+            ->assertSee("Já existe o rascunho #{$existente->id} deste canal e período")
+            ->assertSee(IntegracaoRepasseResource::getUrl('view', ['record' => $existente]))
+            ->call('create')
+            ->assertHasFormErrors(['periodo_fim']);
+
+        $this->assertSame(1, IntegracaoRepasse::count());
+        $this->assertNull($existente->fresh()->valor_bruto_informado);
+    }
+
+    public function test_conferencia_lista_os_pedidos_que_ficam_para_o_proximo_repasse(): void
+    {
+        $this->pedidoRetirado(30.00, 'A-3');
+        $repasse = $this->repassePorTotais();
+        app(MontadorRepasse::class)->tratar($repasse->itens->firstWhere('id_externo', 'A-3'), 'remover');
+
+        $this->get(IntegracaoRepasseResource::getUrl('view', ['record' => $repasse]))
+            ->assertOk()
+            ->assertSee('1: A-3.');
+        $this->assertSame('12: P-1, P-2, P-3, P-4, P-5, P-6, P-7, P-8, P-9, P-10 e mais 2.', IntegracaoRepasseInfolist::resumoDosPendentes(array_map(fn (int $i): string => "P-{$i}", range(1, 12))));
     }
 
     public function test_linha_ja_repassada_so_aceita_ajuste_com_justificativa_e_aparece_no_modal(): void

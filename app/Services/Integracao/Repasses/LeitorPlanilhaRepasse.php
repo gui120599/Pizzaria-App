@@ -29,7 +29,8 @@ use Throwable;
  *   Recusa (com a linha e o valor) o que não dá para ler sem chutar: um
  *   separador só seguido de exatamente 3 dígitos ("1.234" ou "1,234", milhar
  *   ou centavos?) e mais de 2 casas decimais.
- * - **Linhas:** linha sem `id_externo` é ignorada (linha de total, em branco).
+ * - **Linhas:** linha sem `id_externo` é ignorada (linha em branco), e a com
+ *   "Total", "Totais" ou "Total geral" no lugar do id (linha de total).
  *   Mais de MAXIMO_LINHAS linhas de pedido é erro (divida o extrato).
  *   Linhas com o mesmo `id_externo` são somadas numa só (o app pode mandar a
  *   venda e um acerto do mesmo pedido em linhas separadas). Comissão vazia
@@ -39,6 +40,9 @@ use Throwable;
  */
 class LeitorPlanilhaRepasse
 {
+    /** Textos (normalizados) que marcam a linha de total na coluna do pedido. */
+    private const IDS_DE_TOTAL = ['total', 'totais', 'totalgeral'];
+
     /** Linhas de pedido aceitas numa planilha (um repasse grande se divide por período). */
     public const MAXIMO_LINHAS = 5000;
 
@@ -276,7 +280,7 @@ class LeitorPlanilhaRepasse
 
                 $idExterno = trim((string) ($valores[$indices['id_externo']] ?? ''));
 
-                if ($idExterno === '') {
+                if ($idExterno === '' || in_array(self::normalizarCabecalho($idExterno), self::IDS_DE_TOTAL, true)) {
                     continue;
                 }
 

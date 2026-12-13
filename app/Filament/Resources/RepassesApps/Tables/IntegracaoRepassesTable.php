@@ -5,6 +5,7 @@ namespace App\Filament\Resources\RepassesApps\Tables;
 use App\Enums\ModoRepasseApp;
 use App\Enums\StatusRepasseApp;
 use App\Filament\Resources\RepassesApps\Support\ExtratoDoRepasse;
+use App\Models\CanalIntegracao;
 use App\Models\IntegracaoRepasse;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\ViewAction;
@@ -75,8 +76,7 @@ class IntegracaoRepassesTable
             ->filters([
                 SelectFilter::make('canal_id')
                     ->label('Canal')
-                    ->relationship('canal', 'nome')
-                    ->preload(),
+                    ->options(fn (): array => CanalIntegracao::query()->deProducao()->orderBy('nome')->pluck('nome', 'id')->all()),
 
                 SelectFilter::make('status')
                     ->label('Status')

@@ -127,6 +127,7 @@ class AReceberAppsTest extends TestCase
         $mensagem = (new RepassesAtrasadosNotification('AppX', 2, 150.0, 4, 3))->toDatabase($this->usuario);
         $this->assertStringContainsString('2 pedidos (R$ 150,00) passaram mais de 3 dias da data prevista', $mensagem['body']);
         $this->assertSame(AReceberApps::getUrl(panel: 'admin'), $mensagem['actions'][0]['url']);
+        $this->assertStringContainsString('1 pedido (R$ 30,00) passou mais de 3 dias', (new RepassesAtrasadosNotification('AppX', 1, 30.0, 4, 3))->toDatabase($this->usuario)['body']);
 
         $this->travelTo('2026-12-15 07:00:00');
         $this->artisan('integracao:avisar-repasses-atrasados')->assertSuccessful();

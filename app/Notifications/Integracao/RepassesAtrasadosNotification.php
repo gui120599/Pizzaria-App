@@ -34,11 +34,12 @@ class RepassesAtrasadosNotification extends Notification
     public function toDatabase(User $notifiable): array
     {
         $pedidos = $this->pedidos === 1 ? '1 pedido' : "{$this->pedidos} pedidos";
+        $passaram = $this->pedidos === 1 ? 'passou' : 'passaram';
         $valor = number_format($this->bruto, 2, ',', '.');
 
         return FilamentNotification::make()
             ->title("Repasse atrasado: {$this->canal}")
-            ->body("{$pedidos} (R$ {$valor}) passaram mais de {$this->toleranciaDias} dias da data prevista de repasse, o mais antigo há {$this->diasAtrasoMaximo} dias. Confira o extrato do app e lance o repasse.")
+            ->body("{$pedidos} (R$ {$valor}) {$passaram} mais de {$this->toleranciaDias} dias da data prevista de repasse, o mais antigo há {$this->diasAtrasoMaximo} dias. Confira o extrato do app e lance o repasse.")
             ->icon(Heroicon::OutlinedBanknotes)
             ->iconColor('warning')
             ->actions([
