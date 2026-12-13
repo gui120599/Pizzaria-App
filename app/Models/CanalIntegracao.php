@@ -44,6 +44,12 @@ class CanalIntegracao extends Model
         'percentual_acrescimo_opcoes',
         'configuracoes',
         'fechado_ate',
+        'comissao_percentual',
+        'taxa_fixa_pedido',
+        'repasse_prazo_dias',
+        'repasse_dia_semana',
+        'plano_despesa_comissao_id',
+        'conta_destino_repasse_id',
     ];
 
     protected $hidden = ['token_hash', 'webhook_segredo'];
@@ -66,6 +72,10 @@ class CanalIntegracao extends Model
             'configuracoes' => 'array',
             'loja_aberta_avisada' => 'boolean',
             'fechado_ate' => 'datetime',
+            'comissao_percentual' => 'decimal:2',
+            'taxa_fixa_pedido' => 'decimal:2',
+            'repasse_prazo_dias' => 'integer',
+            'repasse_dia_semana' => 'integer',
         ];
     }
 
@@ -174,6 +184,33 @@ class CanalIntegracao extends Model
     public function formaPagamento(): BelongsTo
     {
         return $this->belongsTo(OpcoesPagamento::class, 'forma_pagamento_id');
+    }
+
+    /**
+     * Plano de despesa da comissão e das taxas do app (D56).
+     *
+     * @return BelongsTo<PlanoDespesa, $this>
+     */
+    public function planoDespesaComissao(): BelongsTo
+    {
+        return $this->belongsTo(PlanoDespesa::class, 'plano_despesa_comissao_id');
+    }
+
+    /**
+     * Conta onde o repasse do app costuma cair (D56): sugestão de conta de
+     * destino do repasse novo.
+     *
+     * @return BelongsTo<ContaFinanceira, $this>
+     */
+    public function contaDestinoRepasse(): BelongsTo
+    {
+        return $this->belongsTo(ContaFinanceira::class, 'conta_destino_repasse_id');
+    }
+
+    /** @return HasMany<IntegracaoRepasse, $this> */
+    public function repasses(): HasMany
+    {
+        return $this->hasMany(IntegracaoRepasse::class, 'canal_id');
     }
 
     /** Se a loja está pausada à mão nos apps (D39): `fechado_ate` ainda no futuro. */

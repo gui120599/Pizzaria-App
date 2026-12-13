@@ -34,6 +34,7 @@ class PedidoExterno extends Model
     protected $fillable = [
         'pedido_id',
         'canal_id',
+        'repasse_id',
         'teste',
         'id_externo',
         'status_externo',
@@ -87,6 +88,28 @@ class PedidoExterno extends Model
     public function canal(): BelongsTo
     {
         return $this->belongsTo(CanalIntegracao::class, 'canal_id');
+    }
+
+    /**
+     * Repasse do app em que o pedido entrou (Fase 5A); nulo = ainda não repassado.
+     *
+     * @return BelongsTo<IntegracaoRepasse, $this>
+     */
+    public function repasse(): BelongsTo
+    {
+        return $this->belongsTo(IntegracaoRepasse::class, 'repasse_id');
+    }
+
+    /**
+     * Pedidos ainda não repassados: o `repasse_id` é gravado na confirmação
+     * do repasse e solto no estorno (D60).
+     *
+     * @param  Builder<PedidoExterno>  $query
+     * @return Builder<PedidoExterno>
+     */
+    public function scopeSemRepasse(Builder $query): Builder
+    {
+        return $query->whereNull($query->qualifyColumn('repasse_id'));
     }
 
     /**

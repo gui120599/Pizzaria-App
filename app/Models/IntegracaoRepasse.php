@@ -1,0 +1,108 @@
+<?php
+
+namespace App\Models;
+
+use App\Enums\ModoRepasseApp;
+use App\Enums\StatusRepasseApp;
+use Database\Factories\IntegracaoRepasseFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+/**
+ * Repasse de um app de delivery (Fase 5A, D57): o lote do extrato do app
+ * conferido contra os pedidos do ERP. Os valores são os informados conforme o
+ * extrato; os pedidos incluídos ficam em `pedidos_externos.repasse_id` e cada
+ * linha conferida em `integracao_repasse_itens`.
+ *
+ * Quem confirma e estorna (e quando) é gravado pelo serviço da confirmação, e
+ * por isso fica fora do $fillable.
+ */
+class IntegracaoRepasse extends Model
+{
+    /** @use HasFactory<IntegracaoRepasseFactory> */
+    use HasFactory;
+
+    protected $table = 'integracao_repasses';
+
+    protected $fillable = [
+        'canal_id',
+        'periodo_inicio',
+        'periodo_fim',
+        'data_credito',
+        'conta_destino_id',
+        'valor_bruto',
+        'valor_comissao',
+        'valor_taxas',
+        'valor_ajustes',
+        'valor_liquido',
+        'modo',
+        'arquivo',
+        'observacoes',
+    ];
+
+    /** @var array<string, mixed> */
+    protected $attributes = [
+        'status' => 'rascunho',
+        'modo' => 'totais',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'periodo_inicio' => 'date',
+            'periodo_fim' => 'date',
+            'data_credito' => 'date',
+            'valor_bruto' => 'decimal:2',
+            'valor_comissao' => 'decimal:2',
+            'valor_taxas' => 'decimal:2',
+            'valor_ajustes' => 'decimal:2',
+            'valor_liquido' => 'decimal:2',
+            'modo' => ModoRepasseApp::class,
+            'status' => StatusRepasseApp::class,
+            'confirmado_em' => 'datetime',
+            'estornado_em' => 'datetime',
+        ];
+    }
+
+    /** @return BelongsTo<CanalIntegracao, $this> */
+    public function canal(): BelongsTo
+    {
+        return $this->belongsTo(CanalIntegracao::class, 'canal_id')->withTrashed();
+    }
+
+    /** @return BelongsTo<ContaFinanceira, $this> */
+    public function contaDestino(): BelongsTo
+    {
+        return $this->belongsTo(ContaFinanceira::class, 'conta_destino_id')->withTrashed();
+    }
+
+    /** @return HasMany<IntegracaoRepasseItem, $this> */
+    public function itens(): HasMany
+    {
+        return $this->hasMany(IntegracaoRepasseItem::class, 'repasse_id');
+    }
+
+    /**
+     * Pedidos do app incluídos no repasse (marcados na confirmação).
+     *
+     * @return HasMany<PedidoExterno, $this>
+     */
+    public function pedidosExternos(): HasMany
+    {
+        return $this->hasMany(PedidoExterno::class, 'repasse_id');
+    }
+
+    /** @return BelongsTo<User, $this> */
+    public function confirmadoPor(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'confirmado_por');
+    }
+
+    /** @return BelongsTo<User, $this> */
+    public function estornadoPor(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'estornado_por');
+    }
+}
