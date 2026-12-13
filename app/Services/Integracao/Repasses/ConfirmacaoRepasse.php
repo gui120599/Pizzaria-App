@@ -41,8 +41,7 @@ use Illuminate\Support\Str;
  *    saindo da conta "A receber";
  * 4. líquido: MovimentacaoService::transferir da "A receber" para a conta de
  *    destino, sem tocar sessão e sem conferir saldo (as travas abaixo já
- *    garantem que as vendas estão na conta; um centavo de tolerância na soma
- *    não pode barrar o repasse);
+ *    garantem que as vendas estão na conta);
  * 5. `repasse_id` nos pedidos das linhas com venda; status `confirmado`.
  * Os títulos ficam ligados ao repasse por `lancamentos.integracao_repasse_id`
  * e a transferência por `integracao_repasses.transferencia_uuid`.
@@ -57,11 +56,15 @@ use Illuminate\Support\Str;
  * mensagem própria); pedido ou id do app já levado por outro repasse
  * confirmado depois da conferência (RepassesAnteriores); sem data do
  * crédito ou conta de destino; forma do canal sem conta financeira; plano
- * faltando para comissão, taxas ou ajustes; soma que não fecha (bruto −
- * comissão − taxas ± ajustes ≠ líquido, tolerância de R$ 0,01); líquido não
- * positivo; pedido já em outro repasse; pedido que deixou de estar retirado
- * ou concluído; e, pelo risco da §6, pedido sem venda, venda sem sessão ou
- * sessão de caixa ainda não contabilizada (lista quais).
+ * faltando para comissão, taxas ou ajustes; bruto conferido diferente, em
+ * centavos, da soma das vendas das linhas que marcam pedido (e bruto
+ * informado ≠ vendas + ajustes); soma que não fecha (bruto − comissão −
+ * taxas ± ajustes ≠ líquido, sem tolerância: o saldo "A receber" não pode
+ * acumular centavos); líquido não positivo; data do crédito no futuro;
+ * pedido já em outro repasse; pedido que deixou de estar retirado ou
+ * concluído; venda do pedido alterada depois da conferência; e, pelo risco
+ * da §6, pedido sem venda, venda sem sessão ou sessão de caixa ainda não
+ * contabilizada (lista quais).
  *
  * **Avisos** (avisos(), não bloqueiam): linha já repassada aceita de novo
  * como ajuste, com a justificativa; ajustes a favor acima de
@@ -75,8 +78,6 @@ use Illuminate\Support\Str;
 class ConfirmacaoRepasse
 {
     private const MOTIVO_MINIMO = 5;
-
-    private const TOLERANCIA_CENTAVOS = 1;
 
     /** Quantos ids de pedido listar numa mensagem antes de resumir. */
     private const IDS_POR_MENSAGEM = 10;
@@ -337,6 +338,8 @@ class ConfirmacaoRepasse
 
         if ($repasse->data_credito === null) {
             $bloqueios[] = 'Informe a data do crédito do repasse.';
+        } elseif ($repasse->data_credito->isAfter(today())) {
+            $bloqueios[] = "O crédito ainda não caiu (data do crédito {$repasse->data_credito->format('d/m/Y')}): confirme o repasse no dia do crédito ou depois.";
         }
 
         if ($repasse->conta_destino_id === null) {
@@ -380,9 +383,13 @@ class ConfirmacaoRepasse
 
         $soma = $bruto - $comissao - $taxas + $ajustes;
 
-        if (abs($soma - $liquido) > self::TOLERANCIA_CENTAVOS) {
+        if ($semTratamento->isEmpty()) {
+            array_push($bloqueios, ...$this->bloqueiosDoBruto($repasse));
+        }
+
+        if ($soma !== $liquido) {
             $bloqueios[] = sprintf(
-                'A soma não fecha: bruto R$ %s − comissão R$ %s − taxas R$ %s %s ajustes R$ %s = R$ %s, mas o líquido informado é R$ %s.',
+                'A soma não fecha: bruto R$ %s − comissão R$ %s − taxas R$ %s %s ajustes R$ %s = R$ %s, mas o líquido informado é R$ %s. Corrija os totais do extrato (uma diferença de centavos do app entra nas outras taxas).',
                 self::moeda($bruto),
                 self::moeda($comissao),
                 self::moeda($taxas),
@@ -409,6 +416,8 @@ class ConfirmacaoRepasse
     {
         $pedidos = $pedidos->keyBy('id');
         $jaRepassados = $this->repassadosDepoisDaConferencia($repasse);
+        $previsoes = $this->previsao->preverVarios($pedidos->values())->previsoes;
+        $vendaMudou = [];
         $foraDoRepasse = [];
         $semVenda = [];
         $semSessao = [];
@@ -430,6 +439,12 @@ class ConfirmacaoRepasse
             } else {
                 $sessoesIds[] = (int) $pedidoExterno->pedido->vendas->venda_sessao_caixa_id;
             }
+
+            $previsao = $pedidoExterno === null ? null : ($previsoes[$pedidoExterno->id] ?? null);
+
+            if ($previsao !== null && $pedidoExterno->pedido?->pedido_venda_id !== null && self::centavos($previsao->valorVenda) !== self::centavos($item->valor_venda)) {
+                $vendaMudou[] = $item->id_externo;
+            }
         }
 
         $bloqueios = [];
@@ -437,6 +452,12 @@ class ConfirmacaoRepasse
         if ($jaRepassados !== []) {
             ksort($jaRepassados);
             $bloqueios[] = 'Pedidos que já entraram em outro repasse confirmado: '.self::lista($jaRepassados).'. Tire-os deste repasse.';
+        }
+
+        if (count($vendaMudou) === 1) {
+            $bloqueios[] = "A venda do pedido {$vendaMudou[0]} mudou depois da conferência; refaça a conferência.";
+        } elseif ($vendaMudou !== []) {
+            $bloqueios[] = 'A venda dos pedidos '.self::lista($vendaMudou).' mudou depois da conferência; refaça a conferência.';
         }
 
         if ($foraDoRepasse !== []) {
@@ -465,6 +486,37 @@ class ConfirmacaoRepasse
         }
 
         return $bloqueios;
+    }
+
+    /**
+     * O bruto conferido tem que ser exatamente, em centavos, a venda do ERP
+     * das linhas que marcam pedido, e o bruto informado essa venda mais os
+     * ajustes (aceitos e de arredondamento). Só é conferido sem divergência
+     * pendente (a divergência já explica a diferença).
+     *
+     * @return list<string>
+     */
+    private function bloqueiosDoBruto(IntegracaoRepasse $repasse): array
+    {
+        if ($repasse->valor_bruto_informado === null) {
+            return ['Informe os valores do extrato do app (os totais ou a planilha).'];
+        }
+
+        $noRepasse = $repasse->itens->filter->estaNoRepasse();
+        $vendas = (int) $noRepasse->filter->marcaPedido()->sum(static fn (IntegracaoRepasseItem $item): int => self::centavos($item->valor_venda));
+        $ajustes = (int) $noRepasse->sum(static fn (IntegracaoRepasseItem $item): int => $item->ajusteEmCentavos());
+        $bruto = self::centavos($repasse->valor_bruto);
+
+        if ($bruto === $vendas && self::centavos($repasse->valor_ajustes) === $ajustes && self::centavos($repasse->valor_bruto_informado) === $vendas + $ajustes) {
+            return [];
+        }
+
+        return [sprintf(
+            'O bruto conferido (R$ %s) não é igual à venda dos pedidos do repasse (R$ %s) mais os ajustes (R$ %s): refaça a conferência.',
+            self::moeda($bruto),
+            self::moeda($vendas),
+            self::moeda($ajustes),
+        )];
     }
 
     /**

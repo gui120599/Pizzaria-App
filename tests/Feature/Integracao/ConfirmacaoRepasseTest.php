@@ -393,6 +393,68 @@ class ConfirmacaoRepasseTest extends TestCase
         );
     }
 
+    public function test_soma_que_nao_fecha_por_um_centavo_bloqueia(): void
+    {
+        $this->assertBloqueia($this->repassePorTotais(liquido: 130.01), 'A soma não fecha');
+    }
+
+    public function test_data_do_credito_no_futuro_bloqueia(): void
+    {
+        $repasse = $this->repassePorTotais();
+        $this->montador->informarCredito($repasse, today()->addDay(), $this->banco);
+
+        $this->assertBloqueia($repasse, 'O crédito ainda não caiu (data do crédito '.today()->addDay()->format('d/m/Y').')');
+    }
+
+    public function test_venda_alterada_depois_da_conferencia_bloqueia(): void
+    {
+        $repasse = $this->repassePorTotais();
+        $this->primeiro->pedido->vendas->update(['venda_valor_total' => 110.00]);
+
+        $this->assertBloqueia($repasse, 'A venda do pedido A-1 mudou depois da conferência; refaça a conferência.');
+    }
+
+    public function test_por_totais_um_centavo_a_mais_vira_ajuste_e_o_saldo_fecha_exato(): void
+    {
+        $repasse = $this->repassePorTotais(bruto: 150.01, liquido: 130.01);
+        $this->assertSame([], $this->confirmacao->pendencias($repasse));
+
+        $resultado = $this->confirmacao->confirmar($repasse, $this->usuario);
+
+        $this->assertSame('0.01', $resultado->lancamentos->firstWhere('tipo', TipoLancamento::Receber)->valor);
+        $this->assertSame(30.0, $this->saldo($this->contaAReceber));
+        $this->assertSame(130.01, $this->saldo($this->banco));
+        $this->assertSame(0.0, $resultado->saldo->diferenca);
+    }
+
+    /**
+     * Revisão da 5A: com tolerância de 1 centavo por linha, 200 pedidos com
+     * o bruto do app 1 centavo acima da venda deixavam a conta "A receber"
+     * R$ 2,00 fora para sempre. Cada centavo vira ajuste automático.
+     */
+    public function test_duzentas_linhas_com_um_centavo_a_mais_deixam_o_saldo_a_receber_exato(): void
+    {
+        $linhas = ['pedido;bruto;comissao;liquido', 'A-1;100,01;12,00;88,01', 'A-2;50,01;6,00;44,01'];
+
+        for ($i = 1; $i <= 200; $i++) {
+            $this->pedidoRetirado(10.00, "C-{$i}", criadoEm: '2026-12-10 20:00:00');
+            $linhas[] = "C-{$i};10,01;1,20;8,81";
+        }
+
+        $this->contabilizar(2000.00);
+        $repasse = $this->repassePorPlanilha('2026-12-07', '2026-12-13', implode("\n", $linhas)."\n");
+        $this->assertSame(0, $repasse->itens->filter->divergenteSemTratamento()->count());
+        $this->assertSame('2150.00', $repasse->valor_bruto);
+        $this->assertSame('2.02', $repasse->valor_ajustes);
+
+        $resultado = $this->confirmacao->confirmar($repasse, $this->usuario);
+
+        $this->assertSame('2.02', $resultado->lancamentos->firstWhere('tipo', TipoLancamento::Receber)->valor);
+        $this->assertSame(30.0, $this->saldo($this->contaAReceber));
+        $this->assertSame(1, $resultado->saldo->pedidosPendentes);
+        $this->assertSame(0.0, $resultado->saldo->diferenca);
+    }
+
     public function test_venda_em_sessao_nao_contabilizada_bloqueia_e_lista_as_sessoes(): void
     {
         $outraSessao = $this->novaSessao();

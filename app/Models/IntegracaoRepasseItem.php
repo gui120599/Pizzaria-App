@@ -37,6 +37,12 @@ class IntegracaoRepasseItem extends Model
     /** `id_externo` da linha que representa a divergência de total (modo por totais). */
     public const ID_DIFERENCA_TOTAL = '(diferença de total)';
 
+    /**
+     * Diferença entre o bruto do app e a venda do ERP que vira ajuste de
+     * arredondamento automático, sem pedir tratamento (linha `conferido`).
+     */
+    public const ARREDONDAMENTO_MAXIMO_CENTAVOS = 1;
+
     protected $table = 'integracao_repasse_itens';
 
     protected $fillable = [
@@ -134,17 +140,40 @@ class IntegracaoRepasseItem extends Model
     }
 
     /**
-     * Ajuste aceito, em centavos: bruto informado pelo app − venda do ERP
+     * Ajuste da linha, em centavos: bruto informado pelo app − venda do ERP
      * (`valor_venda` nulo vale zero: o bruto inteiro vira ajuste). Positivo =
-     * a favor da loja. Zero quando a linha não foi aceita como ajuste ou não
-     * tem bruto informado (linha pré-carregada do modo por totais).
+     * a favor da loja. Vale para:
+     * - a linha aceita como ajuste (`tratamento` = ajuste);
+     * - o arredondamento automático: linha `conferido` com bruto e venda, cuja
+     *   diferença (até ARREDONDAMENTO_MAXIMO_CENTAVOS) entra sem tratamento,
+     *   para o bruto conferido ser sempre a venda do ERP.
+     * Zero na linha tirada do repasse, na sem bruto informado (pré-carregada
+     * do modo por totais) e nas demais.
      */
     public function ajusteEmCentavos(): int
     {
-        if ($this->tratamento !== TratamentoItemRepasse::AJUSTE || $this->valor_bruto === null) {
+        if (! $this->estaNoRepasse() || $this->valor_bruto === null) {
             return 0;
         }
 
-        return (int) round((float) $this->valor_bruto * 100) - (int) round((float) $this->valor_venda * 100);
+        $diferenca = (int) round((float) $this->valor_bruto * 100) - (int) round((float) $this->valor_venda * 100);
+
+        if ($this->tratamento === TratamentoItemRepasse::AJUSTE) {
+            return $diferenca;
+        }
+
+        return $this->ehArredondamento() ? $diferenca : 0;
+    }
+
+    /** Linha conferida com diferença de centavo entre o bruto do app e a venda (ajuste automático). */
+    public function ehArredondamento(): bool
+    {
+        if ($this->situacao !== SituacaoItemRepasse::CONFERIDO || $this->tratamento !== null || $this->valor_bruto === null || $this->valor_venda === null) {
+            return false;
+        }
+
+        $diferenca = abs((int) round((float) $this->valor_bruto * 100) - (int) round((float) $this->valor_venda * 100));
+
+        return $diferenca > 0 && $diferenca <= self::ARREDONDAMENTO_MAXIMO_CENTAVOS;
     }
 }

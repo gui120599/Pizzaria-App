@@ -33,23 +33,26 @@ use Illuminate\Support\Str;
  * confirmação leva, e o outro é bloqueado (ConfirmacaoRepasse).
  *
  * **Valores do repasse:** `valor_bruto_informado` é o bruto do app;
- * `valor_ajustes` a soma das diferenças aceitas como ajuste (positivo = a
- * favor da loja); `valor_bruto` o bruto conferido = informado − ajustes. Com
- * isso a soma da D60 (bruto − comissão − taxas ± ajustes = líquido) fecha
- * sempre que o extrato do app fecha.
+ * `valor_ajustes` a soma das diferenças aceitas como ajuste mais os
+ * arredondamentos automáticos (positivo = a favor da loja); `valor_bruto` o
+ * bruto conferido = informado − ajustes, que é sempre a soma das vendas do
+ * ERP das linhas que marcam pedido. Com isso a soma da D60 (bruto − comissão
+ * − taxas ± ajustes = líquido) fecha sempre que o extrato do app fecha, e a
+ * conta "A receber" não acumula centavos.
  *
  * **Modo por totais (`informarTotais`):** os totais digitados do extrato. O
- * bruto é comparado com a soma das vendas das linhas no repasse; diferença
- * acima de R$ 0,01 vira a linha de divergência de total (sem pedido,
- * `id_externo` = IntegracaoRepasseItem::ID_DIFERENCA_TOTAL, `valor_bruto` =
- * digitado, `valor_venda` = soma das vendas), tratada como qualquer
- * divergência. Tirar um pedido do repasse refaz a comparação; se a diferença
+ * bruto é comparado com a soma das vendas das linhas no repasse; qualquer
+ * diferença vira a linha de diferença de total (sem pedido, `id_externo` =
+ * IntegracaoRepasseItem::ID_DIFERENCA_TOTAL, `valor_bruto` = digitado,
+ * `valor_venda` = soma das vendas): até R$ 0,01, `conferido` (arredondamento
+ * automático); acima, `divergente`, tratada como qualquer divergência. Tirar um pedido do repasse refaz a comparação; se a diferença
  * mudar, a linha de total volta a ficar sem tratamento.
  *
  * **Modo por planilha (`importarPlanilha`):** cada linha da planilha
  * (LeitorPlanilhaRepasse) é casada pelo `id_externo` do canal e classificada
  * (D59):
- * - `conferido`: bruto = venda (diferença até R$ 0,01);
+ * - `conferido`: bruto = venda (diferença até R$ 0,01, que vira ajuste de
+ *   arredondamento automático);
  * - `divergente`: bruto ≠ venda; ou pedido ainda em andamento no ERP (sem
  *   `valor_venda`: o ERP não tem a receber por ele);
  * - `nao_encontrado`: não existe pedido real do canal com esse id;
@@ -71,8 +74,19 @@ use Illuminate\Support\Str;
  */
 class MontadorRepasse
 {
-    /** Diferença tolerada entre o bruto do app e a venda do ERP. */
-    public const TOLERANCIA_CENTAVOS = 1;
+    /**
+     * Diferença entre o bruto do app e a venda do ERP que não é divergência:
+     * vira ajuste de arredondamento automático (IntegracaoRepasseItem::ajusteEmCentavos).
+     */
+    public const TOLERANCIA_CENTAVOS = IntegracaoRepasseItem::ARREDONDAMENTO_MAXIMO_CENTAVOS;
+
+    /** O líquido do app difere do previsto (aviso) acima deste valor e deste percentual. */
+    private const AVISO_LIQUIDO_CENTAVOS = 50;
+
+    private const AVISO_LIQUIDO_PERCENTUAL = 2;
+
+    /** Quantos pedidos com o líquido diferente do previsto listar nos avisos. */
+    private const AVISOS_LIQUIDO_POR_CONFERENCIA = 10;
 
     /** Tamanho mínimo da justificativa para aceitar de novo uma linha já repassada. */
     public const JUSTIFICATIVA_MINIMA = 5;
@@ -349,9 +363,10 @@ class MontadorRepasse
     }
 
     /**
-     * Avisos que não bloqueiam a confirmação: hoje, a comissão informada
-     * diferente da prevista pelas condições do canal (D59), comparada só nas
-     * linhas que marcam pedido.
+     * Avisos que não bloqueiam a confirmação, comparados só nas linhas que
+     * marcam pedido: a comissão e as taxas informadas diferentes das previstas
+     * pelas condições do canal (D59) e, no modo por planilha, o líquido do app
+     * diferente do previsto (mais de R$ 0,50 e de 2%) em cada pedido.
      *
      * @return list<string>
      */
@@ -367,21 +382,68 @@ class MontadorRepasse
             return [];
         }
 
+        return array_values(array_filter([$this->avisoDaComissao($repasse, $comPedido), ...$this->avisosDoLiquido($repasse, $comPedido)]));
+    }
+
+    /**
+     * @param  Collection<int, IntegracaoRepasseItem>  $comPedido
+     */
+    private function avisoDaComissao(IntegracaoRepasse $repasse, Collection $comPedido): ?string
+    {
         $prevista = $comPedido->sum(static fn (IntegracaoRepasseItem $item): int => self::centavos($item->comissao_prevista));
         $informada = $repasse->modo === ModoRepasseApp::PLANILHA
             ? $comPedido->sum(static fn (IntegracaoRepasseItem $item): int => self::centavos($item->valor_comissao))
             : self::centavos($repasse->valor_comissao);
 
         if (abs($informada - $prevista) <= self::TOLERANCIA_CENTAVOS) {
-            return [];
+            return null;
         }
 
-        return [sprintf(
+        return sprintf(
             'A comissão informada (R$ %s) é diferente da prevista pelas condições do canal (R$ %s), diferença de R$ %s. Confira o percentual do canal ou o extrato do app.',
             self::moeda($informada),
             self::moeda($prevista),
             self::moeda($informada - $prevista),
-        )];
+        );
+    }
+
+    /**
+     * @param  Collection<int, IntegracaoRepasseItem>  $comPedido
+     * @return list<string>
+     */
+    private function avisosDoLiquido(IntegracaoRepasse $repasse, Collection $comPedido): array
+    {
+        if ($repasse->modo !== ModoRepasseApp::PLANILHA) {
+            return [];
+        }
+
+        $diferentes = $comPedido->filter(static function (IntegracaoRepasseItem $item): bool {
+            if ($item->valor_liquido === null || $item->liquido_previsto === null) {
+                return false;
+            }
+
+            $previsto = self::centavos($item->liquido_previsto);
+            $diferenca = abs(self::centavos($item->valor_liquido) - $previsto);
+
+            return $diferenca > self::AVISO_LIQUIDO_CENTAVOS && $diferenca * 100 > abs($previsto) * self::AVISO_LIQUIDO_PERCENTUAL;
+        })->values();
+
+        $avisos = $diferentes->take(self::AVISOS_LIQUIDO_POR_CONFERENCIA)->map(static fn (IntegracaoRepasseItem $item): string => sprintf(
+            'Pedido %s: o líquido do app (R$ %s) é diferente do previsto (R$ %s), diferença de R$ %s.',
+            $item->id_externo,
+            self::moeda(self::centavos($item->valor_liquido)),
+            self::moeda(self::centavos($item->liquido_previsto)),
+            self::moeda(self::centavos($item->valor_liquido) - self::centavos($item->liquido_previsto)),
+        ))->all();
+        $resto = $diferentes->count() - self::AVISOS_LIQUIDO_POR_CONFERENCIA;
+
+        if ($resto > 0) {
+            $avisos[] = $resto === 1
+                ? 'E mais 1 pedido com o líquido diferente do previsto.'
+                : "E mais {$resto} pedidos com o líquido diferente do previsto.";
+        }
+
+        return $avisos;
     }
 
     /**
@@ -425,11 +487,16 @@ class MontadorRepasse
             ->reject->ehDiferencaDeTotal()
             ->filter(static fn (IntegracaoRepasseItem $item): bool => $item->estaNoRepasse() && $item->valor_venda !== null)
             ->sum(static fn (IntegracaoRepasseItem $item): int => self::centavos($item->valor_venda));
+        $situacao = abs($informado - $vendas) <= self::TOLERANCIA_CENTAVOS ? SituacaoItemRepasse::CONFERIDO : SituacaoItemRepasse::DIVERGENTE;
+        $mesmaLinha = $linhaTotal !== null
+            && self::centavos($linhaTotal->valor_bruto) === $informado
+            && self::centavos($linhaTotal->valor_venda) === $vendas
+            && ($linhaTotal->situacao === SituacaoItemRepasse::CONFERIDO) === ($situacao === SituacaoItemRepasse::CONFERIDO);
 
-        if (abs($informado - $vendas) <= self::TOLERANCIA_CENTAVOS) {
+        if ($informado === $vendas) {
             $linhaTotal?->delete();
             $linhaTotal = null;
-        } elseif ($linhaTotal === null || self::centavos($linhaTotal->valor_bruto) !== $informado || self::centavos($linhaTotal->valor_venda) !== $vendas) {
+        } elseif (! $mesmaLinha) {
             $linhaTotal?->delete();
             $linhaTotal = IntegracaoRepasseItem::create([
                 'repasse_id' => $repasse->id,
@@ -439,7 +506,7 @@ class MontadorRepasse
                 'valor_comissao' => $repasse->valor_comissao,
                 'valor_liquido' => $repasse->valor_liquido,
                 'valor_venda' => $vendas / 100,
-                'situacao' => SituacaoItemRepasse::DIVERGENTE,
+                'situacao' => $situacao,
             ]);
         }
 

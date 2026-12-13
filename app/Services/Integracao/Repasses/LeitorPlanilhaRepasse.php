@@ -26,6 +26,9 @@ use Throwable;
  *   (1,234.56), com ou sem "R$", e negativo com "-" ou entre parênteses.
  *   O separador decimal é o último entre `.` e `,`; com um só tipo de
  *   separador, ele é decimal, salvo quando aparece mais de uma vez (milhar).
+ *   Recusa (com a linha e o valor) o que não dá para ler sem chutar: um
+ *   separador só seguido de exatamente 3 dígitos ("1.234" ou "1,234", milhar
+ *   ou centavos?) e mais de 2 casas decimais.
  * - **Linhas:** linha sem `id_externo` é ignorada (linha de total, em branco).
  *   Linhas com o mesmo `id_externo` são somadas numa só (o app pode mandar a
  *   venda e um acerto do mesmo pedido em linhas separadas). Comissão vazia
@@ -110,7 +113,7 @@ class LeitorPlanilhaRepasse
             throw new RepasseAppException(trim("{$contexto} \"{$valor}\" não é um número."));
         }
 
-        $texto = self::normalizarSeparadores($texto);
+        $texto = self::normalizarSeparadores($texto, $valor, $contexto);
 
         if (! is_numeric($texto)) {
             throw new RepasseAppException(trim("{$contexto} \"{$valor}\" não é um número."));
@@ -121,8 +124,12 @@ class LeitorPlanilhaRepasse
         return $negativo ? -$centavos : $centavos;
     }
 
-    /** Deixa só o ponto como separador decimal, sem separador de milhar. */
-    private static function normalizarSeparadores(string $texto): string
+    /**
+     * Deixa só o ponto como separador decimal, sem separador de milhar.
+     *
+     * @throws RepasseAppException valor ambíguo ou com mais de 2 casas decimais
+     */
+    private static function normalizarSeparadores(string $texto, string $original, string $contexto): string
     {
         $ultimoPonto = strrpos($texto, '.');
         $ultimaVirgula = strrpos($texto, ',');
@@ -130,6 +137,7 @@ class LeitorPlanilhaRepasse
         if ($ultimoPonto !== false && $ultimaVirgula !== false) {
             $decimal = $ultimoPonto > $ultimaVirgula ? '.' : ',';
             $milhar = $decimal === '.' ? ',' : '.';
+            self::conferirCasasDecimais($texto, max($ultimoPonto, $ultimaVirgula), $original, $contexto);
 
             return str_replace([$milhar, $decimal], ['', '.'], $texto);
         }
@@ -144,7 +152,23 @@ class LeitorPlanilhaRepasse
             return str_replace($separador, '', $texto);
         }
 
+        $posicao = (int) strrpos($texto, $separador);
+
+        if (strlen($texto) - $posicao - 1 === 3) {
+            throw new RepasseAppException(trim("{$contexto} \"{$original}\" é ambíguo (milhar ou centavos?): escreva com os centavos, como 1.234,00 ou 1,23."));
+        }
+
+        self::conferirCasasDecimais($texto, $posicao, $original, $contexto);
+
         return str_replace($separador, '.', $texto);
+    }
+
+    /** @throws RepasseAppException */
+    private static function conferirCasasDecimais(string $texto, int $posicaoDecimal, string $original, string $contexto): void
+    {
+        if (strlen($texto) - $posicaoDecimal - 1 > 2) {
+            throw new RepasseAppException(trim("{$contexto} \"{$original}\" tem mais de 2 casas decimais."));
+        }
     }
 
     /** @throws RepasseAppException */

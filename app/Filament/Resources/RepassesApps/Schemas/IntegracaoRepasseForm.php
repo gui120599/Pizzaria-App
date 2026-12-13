@@ -148,7 +148,7 @@ class IntegracaoRepasseForm
                     ->label('Data do crédito')
                     ->default(fn (): string => today()->toDateString())
                     ->required()
-                    ->helperText('Quando o dinheiro caiu (ou vai cair) na conta.'),
+                    ->helperText('Quando o dinheiro caiu na conta. O repasse só se confirma no dia do crédito ou depois.'),
 
                 Select::make('conta_destino_id')
                     ->label('Conta de destino')

@@ -153,13 +153,60 @@ class ConferenciaRepasseTest extends TestCase
         $this->assertCount(2, $repasse->itens);
     }
 
-    public function test_por_totais_diferenca_de_um_centavo_nao_e_divergencia(): void
+    public function test_por_totais_diferenca_de_um_centavo_vira_arredondamento_automatico(): void
     {
         $this->pedidoRetirado(100.00, 'A-1');
 
         $resultado = $this->montador->informarTotais($this->montarSemana(), 100.01, 12.00, 0, 88.01, today(), $this->banco);
 
         $this->assertSame(0, $resultado->divergencias);
+        $total = $this->item($resultado->repasse, IntegracaoRepasseItem::ID_DIFERENCA_TOTAL);
+        $this->assertSame(SituacaoItemRepasse::CONFERIDO, $total->situacao);
+        $this->assertTrue($total->ehArredondamento());
+        $this->assertSame('0.01', $resultado->repasse->valor_ajustes);
+        $this->assertSame('100.00', $resultado->repasse->valor_bruto);
+
+        $resultado = $this->montador->informarTotais($resultado->repasse, 100.00, 12.00, 0, 88.00, today(), $this->banco);
+
+        $this->assertSame(0, $resultado->repasse->itens()->where('id_externo', IntegracaoRepasseItem::ID_DIFERENCA_TOTAL)->count());
+        $this->assertSame('0.00', $resultado->repasse->valor_ajustes);
+    }
+
+    public function test_planilha_diferenca_de_um_centavo_na_linha_vira_arredondamento_e_o_bruto_conferido_e_a_venda(): void
+    {
+        $this->pedidoRetirado(100.00, 'A-1');
+        $this->pedidoRetirado(50.00, 'A-2');
+        $caminho = $this->csv([['pedido', 'bruto', 'comissao', 'liquido'], ['A-1', '100,01', '12,00', '88,01'], ['A-2', '49,99', '6,00', '43,99']]);
+
+        $resultado = $this->montador->importarPlanilha($this->montarSemana(), $caminho);
+
+        $this->assertSame(0, $resultado->divergencias);
+        $this->assertTrue($this->item($resultado->repasse, 'A-1')->ehArredondamento());
+        $this->assertSame(1, $this->item($resultado->repasse, 'A-1')->ajusteEmCentavos());
+        $this->assertSame(-1, $this->item($resultado->repasse, 'A-2')->ajusteEmCentavos());
+        $this->assertSame('150.00', $resultado->repasse->valor_bruto_informado);
+        $this->assertSame('150.00', $resultado->repasse->valor_bruto);
+        $this->assertSame('0.00', $resultado->repasse->valor_ajustes);
+    }
+
+    public function test_planilha_avisa_o_liquido_do_app_diferente_do_previsto(): void
+    {
+        $this->pedidoRetirado(100.00, 'PERTO');
+        $this->pedidoRetirado(10.00, 'POUCO');
+        $this->pedidoRetirado(100.00, 'LONGE');
+        $caminho = $this->csv([
+            ['pedido', 'bruto', 'comissao', 'liquido'],
+            ['PERTO', '100,00', '12,00', '87,00'],
+            ['POUCO', '10,00', '1,20', '8,40'],
+            ['LONGE', '100,00', '12,00', '85,00'],
+        ]);
+
+        $resultado = $this->montador->importarPlanilha($this->montarSemana(), $caminho);
+
+        $avisos = implode(' ', $resultado->avisos);
+        $this->assertStringContainsString('Pedido LONGE: o líquido do app (R$ 85,00) é diferente do previsto (R$ 88,00), diferença de R$ -3,00.', $avisos);
+        $this->assertStringNotContainsString('Pedido PERTO', $avisos, 'R$ 1,00 sobre R$ 88,00 fica abaixo de 2%.');
+        $this->assertStringNotContainsString('Pedido POUCO', $avisos, 'R$ 0,40 passa de 2%, mas não de R$ 0,50.');
     }
 
     public function test_por_totais_bruto_diferente_vira_divergencia_de_total_e_o_ajuste_aceita_a_diferenca(): void
@@ -451,7 +498,44 @@ class ConferenciaRepasseTest extends TestCase
             'número do XLSX' => [12.3, 1230],
             'inteiro' => [12, 1200],
             'vazio' => ['', null],
+            'brasileiro com uma casa' => ['1.234,5', 123450],
+            'só os centavos' => ['0,5', 50],
+            'milhões brasileiro' => ['1.234.567,89', 123456789],
+            'americano com milhar e uma casa' => ['1,234.5', 123450],
         ];
+    }
+
+    /** @return array<string, array{string, string}> */
+    public static function numerosInvalidos(): array
+    {
+        return [
+            'ponto com 3 dígitos é ambíguo' => ['1.234', 'é ambíguo'],
+            'vírgula com 3 dígitos é ambíguo' => ['1,234', 'é ambíguo'],
+            'zero vírgula com 3 dígitos é ambíguo' => ['0,123', 'é ambíguo'],
+            'brasileiro com 3 casas' => ['1.234,567', 'tem mais de 2 casas decimais'],
+            'americano com 3 casas' => ['1,234.567', 'tem mais de 2 casas decimais'],
+            'quatro casas' => ['12,3456', 'tem mais de 2 casas decimais'],
+        ];
+    }
+
+    #[DataProvider('numerosInvalidos')]
+    public function test_numeros_ambiguos_ou_com_mais_de_duas_casas_sao_recusados(string $valor, string $trecho): void
+    {
+        $this->expectException(RepasseAppException::class);
+        $this->expectExceptionMessage("Linha 7, coluna bruto: \"{$valor}\" {$trecho}");
+
+        LeitorPlanilhaRepasse::centavos($valor, 'Linha 7, coluna bruto:');
+    }
+
+    public function test_planilha_com_milhar_sem_centavos_aponta_a_linha_em_vez_de_ler_errado(): void
+    {
+        $this->pedidoRetirado(1234.00, 'A-1');
+        $caminho = $this->csv([['pedido', 'bruto', 'comissao', 'liquido'], ['A-1', '1.234', '148,08', '1.085,92']]);
+
+        $this->expectException(RepasseAppException::class);
+        $this->expectExceptionMessage('Linha 2, coluna bruto: "1.234" é ambíguo');
+
+        $this->montador->importarPlanilha($this->montarSemana(), $caminho);
     }
 
     #[DataProvider('numeros')]
