@@ -217,6 +217,15 @@ class Kernel extends ConsoleKernel
             ->onOneServer()
             ->runInBackground();
 
+        // Integração apps: avisa os gestores dos canais com pedidos sem
+        // repasse há mais de 3 dias além da data prevista (Fase 5A, D61). Uma
+        // notificação por canal por dia; de manhã, para dar tempo de conferir
+        // o extrato do app.
+        $schedule->command('integracao:avisar-repasses-atrasados')
+            ->dailyAt('08:30')
+            ->withoutOverlapping()
+            ->onOneServer();
+
         // Integração apps: retenção de integracao_mensagens (D44). Apaga com
         // mais de 90 dias as saídas enviadas e as entradas recebidas ou
         // rejeitadas; pendente e falhou ficam.

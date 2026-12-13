@@ -3,8 +3,12 @@
 namespace App\Filament\Resources\CanaisIntegracao\Schemas;
 
 use App\Enums\ConectorCanalEnum;
+use App\Enums\Financeiro\TipoContaFinanceira;
 use App\Models\CanalIntegracao;
+use App\Models\ContaFinanceira;
 use App\Models\OpcoesPagamento;
+use App\Models\PlanoDespesa;
+use App\Models\PlanoReceita;
 use App\Services\Integracao\ChecklistHomologacao;
 use Closure;
 use Filament\Forms\Components\Select;
@@ -15,6 +19,7 @@ use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Illuminate\Database\Eloquent\Builder;
+use Leandrocfe\FilamentPtbrFormFields\Money;
 
 class CanalIntegracaoForm
 {
@@ -128,6 +133,8 @@ class CanalIntegracaoForm
                 ->visible(fn (?CanalIntegracao $record): bool => (bool) $record?->modo_teste)
                 ->schema(fn (?CanalIntegracao $record): array => self::passosHomologacao($record)),
 
+            self::secaoRepasse(),
+
             Section::make('Webhook')
                 ->description('Endereço para avisar o app sobre pedidos, catálogo e loja. Use "Enviar evento de teste" para conferir.')
                 ->icon('heroicon-o-bell-alert')
@@ -154,6 +161,134 @@ class CanalIntegracaoForm
                         ->helperText('Obrigatório com a URL preenchida. Em branco mantém o segredo atual.'),
                 ]),
         ]);
+    }
+
+    /** Dias da semana do repasse, no `dayOfWeek` do Carbon (0 = domingo). */
+    public const DIAS_DA_SEMANA = [
+        0 => 'Domingo',
+        1 => 'Segunda-feira',
+        2 => 'Terça-feira',
+        3 => 'Quarta-feira',
+        4 => 'Quinta-feira',
+        5 => 'Sexta-feira',
+        6 => 'Sábado',
+    ];
+
+    /**
+     * Condições comerciais do app (Fase 5A, D56): a base da previsão de cada
+     * pedido (comissão, líquido e data) e dos lançamentos da confirmação do
+     * repasse. Os planos dos ajustes e as colunas da planilha ficam em
+     * `configuracoes` (CanalIntegracao::CONFIG_*).
+     */
+    public static function secaoRepasse(): Section
+    {
+        $colunas = [
+            'id_externo' => 'Coluna do id do pedido',
+            'bruto' => 'Coluna do bruto',
+            'comissao' => 'Coluna da comissão',
+            'liquido' => 'Coluna do líquido',
+        ];
+
+        return Section::make('Repasse')
+            ->description('Condições do app para prever e conferir os repasses (Financeiro › Repasses dos apps).')
+            ->icon('heroicon-o-banknotes')
+            ->columns(2)
+            ->columnSpanFull()
+            ->collapsible()
+            ->collapsed()
+            ->schema([
+                TextInput::make('comissao_percentual')
+                    ->label('Comissão')
+                    ->numeric()
+                    ->minValue(0)
+                    ->maxValue(100)
+                    ->step(0.01)
+                    ->suffix('%')
+                    ->helperText('Sobre o valor da venda (sem a taxa de entrega do app).'),
+
+                Money::make('taxa_fixa_pedido')
+                    ->label('Taxa fixa por pedido')
+                    // Opcional: vazio fica vazio (o Money sozinho grava 0,00).
+                    ->formatStateUsing(fn (mixed $state): ?string => filled($state) && (float) $state > 0 ? number_format((float) $state, 2, ',', '.') : null)
+                    ->dehydrateStateUsing(fn (mixed $state): ?float => self::dinheiroOuNulo($state))
+                    ->helperText('Opcional. Cobrada pelo app em cada pedido, além da comissão.'),
+
+                TextInput::make('repasse_prazo_dias')
+                    ->label('Prazo do repasse')
+                    ->numeric()
+                    ->integer()
+                    ->minValue(0)
+                    ->maxValue(365)
+                    ->suffix('dias')
+                    ->helperText('Dias depois do pedido. Com o dia da semana, é o prazo mínimo.'),
+
+                Select::make('repasse_dia_semana')
+                    ->label('Dia da semana do repasse')
+                    ->options(self::DIAS_DA_SEMANA)
+                    ->placeholder('Sem dia fixo')
+                    ->helperText('Quando o app paga num dia fixo da semana.'),
+
+                Select::make('plano_despesa_comissao_id')
+                    ->label('Plano de despesa da comissão')
+                    ->options(fn (): array => PlanoDespesa::query()->orderBy('nome')->pluck('nome', 'id')->all())
+                    ->searchable()
+                    ->helperText('A comissão e as taxas do app viram despesa neste plano.'),
+
+                Select::make('conta_destino_repasse_id')
+                    ->label('Conta onde o repasse cai')
+                    ->options(fn (): array => self::contasDeDestino())
+                    ->searchable()
+                    ->helperText('Sugerida em cada repasse novo.'),
+
+                Select::make('configuracoes.'.CanalIntegracao::CONFIG_PLANO_RECEITA_AJUSTE)
+                    ->label('Plano do ajuste a favor')
+                    ->options(fn (): array => PlanoReceita::query()->orderBy('nome')->pluck('nome', 'id')->all())
+                    ->searchable()
+                    ->placeholder('O plano de receita da forma do canal')
+                    ->helperText('Quando o app paga mais que a venda (ex.: desconto patrocinado pelo app).'),
+
+                Select::make('configuracoes.'.CanalIntegracao::CONFIG_PLANO_DESPESA_AJUSTE)
+                    ->label('Plano do ajuste contra')
+                    ->options(fn (): array => PlanoDespesa::query()->orderBy('nome')->pluck('nome', 'id')->all())
+                    ->searchable()
+                    ->placeholder('O plano da comissão')
+                    ->helperText('Quando o app paga menos que a venda.'),
+
+                ...collect($colunas)->map(fn (string $rotulo, string $campo): TextInput => TextInput::make('configuracoes.'.CanalIntegracao::CONFIG_REPASSE_COLUNAS.'.'.$campo)
+                    ->label($rotulo)
+                    ->maxLength(60)
+                    ->placeholder(CanalIntegracao::REPASSE_COLUNAS_PADRAO[$campo])
+                    ->helperText('Cabeçalho na planilha do app. Em branco, vale o padrão.'))
+                    ->values()
+                    ->all(),
+            ]);
+    }
+
+    /**
+     * Contas que podem receber o repasse: todas menos o Caixa PDV (o dinheiro
+     * do app nunca passa pela gaveta).
+     *
+     * @return array<int, string>
+     */
+    public static function contasDeDestino(): array
+    {
+        return ContaFinanceira::query()
+            ->ordenadas()
+            ->where('tipo', '!=', TipoContaFinanceira::CaixaPdv)
+            ->pluck('nome', 'id')
+            ->all();
+    }
+
+    /** Valor de um Money opcional: vazio ou zero vira null. */
+    public static function dinheiroOuNulo(mixed $state): ?float
+    {
+        if ($state === null || $state === '') {
+            return null;
+        }
+
+        $valor = is_numeric($state) ? (float) $state : (int) preg_replace('/\D/', '', (string) $state) / 100;
+
+        return $valor > 0 ? round($valor, 2) : null;
     }
 
     public static function ajudaModoTeste(bool $modoTeste, ?CanalIntegracao $record): string

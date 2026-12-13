@@ -46,6 +46,22 @@ class EditCanalIntegracao extends EditRecord
     }
 
     /**
+     * A seção "Repasse" grava só algumas chaves de `configuracoes`: as outras
+     * (simulação automática dos pedidos de teste, por exemplo) são mantidas.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    protected function mutateFormDataBeforeSave(array $data): array
+    {
+        if (array_key_exists('configuracoes', $data)) {
+            $data['configuracoes'] = array_replace((array) ($this->record->configuracoes ?? []), (array) ($data['configuracoes'] ?? []));
+        }
+
+        return $data;
+    }
+
+    /**
      * O percentual de acréscimo e o conector entram no catálogo publicado:
      * descarta o cache. Ao desligar o modo teste de um canal com pedidos de
      * teste, avisa que eles continuam de teste (D49), sem impedir.

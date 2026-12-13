@@ -472,13 +472,25 @@ class MontadorRepasse
     }
 
     /**
+     * Prévia da pré-carga, sem gravar nada: os pedidos que `montar()`
+     * carregaria no período, com a previsão somada (tela do novo repasse).
+     */
+    public function previa(CanalIntegracao $canal, CarbonInterface|string $inicio, CarbonInterface|string $fim): TotaisPrevisaoRepasse
+    {
+        return $this->previsao->preverVarios($this->pedidosDoPeriodo($canal, CarbonImmutable::parse($inicio), CarbonImmutable::parse($fim)));
+    }
+
+    /**
      * Pedidos reais do canal que entram em repasse, recebidos no período e
      * ainda sem repasse.
      *
      * @return Collection<int, PedidoExterno>
      */
-    private function pedidosDoPeriodo(CanalIntegracao $canal, CarbonImmutable $inicio, CarbonImmutable $fim): Collection
+    public function pedidosDoPeriodo(CanalIntegracao $canal, CarbonInterface $inicio, CarbonInterface $fim): Collection
     {
+        $inicio = CarbonImmutable::parse($inicio);
+        $fim = CarbonImmutable::parse($fim);
+
         return PedidoExterno::query()
             ->where('canal_id', $canal->id)
             ->reais()
