@@ -45,6 +45,8 @@ class FechamentoCaixaService
             ->where('vendas.venda_status', 'FINALIZADA')
             // Consumo de EM HAVER não entra no caixa (o dinheiro entrou quando o crédito foi gerado).
             ->where(fn ($query) => $query->whereNull('opcoes_pagamentos.opcaopag_haver_cliente')->orWhere('opcoes_pagamentos.opcaopag_haver_cliente', false))
+            // Forma fora do caixa (app de delivery): o app recebeu, não há o que conferir (ver calcularForaDoCaixa()).
+            ->where(fn ($query) => $query->whereNull('opcoes_pagamentos.opcaopag_fora_do_caixa')->orWhere('opcoes_pagamentos.opcaopag_fora_do_caixa', false))
             ->selectRaw('opcoes_pagamentos.opcaopag_desc_nfe as categoria_nfe, opcoes_pagamentos.opcaopag_pix_cnpj as pix_cnpj, SUM(pagamentos_vendas.pg_venda_valor_pagamento + pagamentos_vendas.pg_venda_valor_troco) as total')
             ->groupBy('categoria_nfe', 'pix_cnpj')
             ->get();
@@ -169,12 +171,33 @@ class FechamentoCaixaService
     }
 
     /**
+     * Recebido nas formas "fora do caixa" (opcaopag_fora_do_caixa: o app de
+     * delivery recebeu do cliente) nas vendas FINALIZADA da sessão. Fica fora
+     * do esperado (calcularEsperado) e aparece só como linha informativa
+     * "Recebido nos apps" na conferência; é receita (calcularReceitaVendas e
+     * contabilização a incluem, na conta da forma: D25).
+     */
+    public function calcularForaDoCaixa(SessaoCaixa $sessao): float
+    {
+        return round((float) DB::table('pagamentos_vendas')
+            ->join('vendas', 'vendas.id', '=', 'pagamentos_vendas.pg_venda_venda_id')
+            ->join('opcoes_pagamentos', 'opcoes_pagamentos.id', '=', 'pagamentos_vendas.pg_venda_opcaopagamento_id')
+            ->where('vendas.venda_sessao_caixa_id', $sessao->id)
+            ->where('vendas.venda_status', 'FINALIZADA')
+            ->where('opcoes_pagamentos.opcaopag_fora_do_caixa', true)
+            ->sum('pagamentos_vendas.pg_venda_valor_pagamento'), 2);
+    }
+
+    /**
      * Receita de vendas FINALIZADA da sessão por OPÇÃO DE PAGAMENTO (não por
      * categoria dinheiro/débito/crédito/Pix) — subconjunto estável da 1ª query
      * de calcularEsperado(), sem troco de abertura e sem recebimento de fiado.
      * Fonte usada por App\Services\ImportacaoCaixaReceberService: importar o
      * "esperado" bruto duplicaria o fiado (que já virou Lancamento próprio
      * quando a venda foi finalizada) e trataria troco de abertura como receita.
+     *
+     * Ao contrário do haver, a forma fora do caixa (app de delivery) fica: é
+     * receita da sessão, só não passa pela gaveta (ver calcularForaDoCaixa()).
      *
      * @return Collection<int, object{opcaopagamento_id:int, nome:string, desc_nfe:?string, plano_receita_id:?int, total:float}>
      */

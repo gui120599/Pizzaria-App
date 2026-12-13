@@ -16,6 +16,9 @@ use App\Support\TotaisPedido;
  * Pedido INICIADO (rascunho: checkout, rodada do garçom) fica de fora: ele
  * recebe o total no envio/confirmação. Não reprecifica nada, os preços de
  * cada linha já estão congelados no item.
+ *
+ * Pedido de app de delivery (APP_PARCEIRO) não recebe promoção combo nem
+ * cupom (D21): o preço e o desconto vêm do app.
  */
 class TotaisPedidoService
 {
@@ -36,9 +39,13 @@ class TotaisPedidoService
     {
         $pedido = $this->travar($pedido instanceof Pedido ? $pedido->getKey() : $pedido);
 
+        $comPromocoes = $this->aceitaPromocoesDoErp($pedido);
+
         // Promoção combo vale também no rascunho: o garçom e o checkout veem o
         // preço da linha já com ela. Vem antes do cupom, que incide sobre o líquido.
-        app(PromocaoComboService::class)->reaplicar($pedido);
+        if ($comPromocoes) {
+            app(PromocaoComboService::class)->reaplicar($pedido);
+        }
 
         if (! $inclusiveRascunho && $pedido->pedido_status === StatusPedidoEnum::INICIADO->value) {
             return [
@@ -50,7 +57,9 @@ class TotaisPedidoService
         }
 
         // Sem cupom não faz nada; com cupom, redistribui o desconto sobre os itens atuais.
-        app(CupomPedidoService::class)->reaplicar($pedido);
+        if ($comPromocoes) {
+            app(CupomPedidoService::class)->reaplicar($pedido);
+        }
 
         $itens = ItensPedido::where('item_pedido_pedido_id', $pedido->id)
             ->where('item_pedido_status', 'INSERIDO')
@@ -78,6 +87,15 @@ class TotaisPedidoService
         $this->acompanharPagamentoCombinado($pedido, $totais['total']);
 
         return $totais;
+    }
+
+    /**
+     * Pedido de app de delivery já chega com o preço e o desconto que o app
+     * cobrou (D20, D21): combo e cupom do ERP não se aplicam a ele.
+     */
+    private function aceitaPromocoesDoErp(Pedido $pedido): bool
+    {
+        return ! $pedido->ehDeAppParceiro();
     }
 
     /**

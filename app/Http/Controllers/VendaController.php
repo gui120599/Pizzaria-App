@@ -62,13 +62,14 @@ class VendaController extends Controller
         $clientes = Cliente::all();
 
         // Obtém os Tipos de Pagamento
-        $opcoesPagamentos = OpcoesPagamento::all();
+        $opcoesPagamentos = OpcoesPagamento::recebidasNaLoja()->get();
 
         // Obtém os Cartões
         $cartoes = CartoesPagamento::all();
 
         // Obtém todos os pedidos que não estão cancelados ou finalizados ou que não possuem venda vinculada
         $pedidos = Pedido::whereNotIn('pedido_status', ['INICIADO', 'CANCELADO', 'FINALIZADO'])
+            ->excetoAppParceiro()
             ->with([
                 'item_pedido_pedido_id.produto.categoria',
                 'item_pedido_pedido_id.adicionaisItemPedido.adicional',
@@ -285,6 +286,7 @@ class VendaController extends Controller
             ->get();
 
         $pedidos = Pedido::whereNotIn('pedido_status', ['INICIADO', 'CANCELADO', 'FINALIZADO'])
+            ->excetoAppParceiro()
             ->with([
                 'item_pedido_pedido_id.produto.categoria',
                 'item_pedido_pedido_id.adicionaisItemPedido.adicional',
@@ -298,7 +300,7 @@ class VendaController extends Controller
 
         $categorias = Categoria::with('produtos')->get();
         $clientes = Cliente::all();
-        $opcoesPagamentos = OpcoesPagamento::all();
+        $opcoesPagamentos = OpcoesPagamento::recebidasNaLoja()->get();
         $cartoes = CartoesPagamento::all();
 
         return view('app.venda.edit', compact(

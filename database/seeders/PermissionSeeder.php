@@ -38,6 +38,9 @@ class PermissionSeeder extends Seeder
             'corrigir:movimentacao_estoque',
             'abrir:sessao_caixa', 'fechar:sessao_caixa', 'sangrar:sessao_caixa', 'view:relatorio_financeiro',
             'importar_caixa:lancamento', 'liquidar_recebivel:lancamento', 'conciliar:lancamento', 'view:recebiveis_adquirentes_widget', 'view:fechamento_caixa_contabilizacao_widget',
+            // Repasses dos apps de delivery (Fase 5A, D62; também na migration 2026_12_12_230000).
+            'view_any:integracao_repasse', 'view:integracao_repasse', 'create:integracao_repasse', 'update:integracao_repasse',
+            'delete:integracao_repasse', 'confirmar:integracao_repasse', 'estornar:integracao_repasse',
             'operar:venda', 'cancel:venda', 'emitir:nfe', 'cancelar_finalizada:venda', 'alterar_finalizada:venda',
             // Cadastros/config (bloco amarelo): Produto/Categoria/OpcoesEntregas/
             // OpcoesPagamento usam os nomes gerados pelo Shield (já existem na

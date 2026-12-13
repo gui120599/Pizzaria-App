@@ -103,6 +103,7 @@ class VendaObserver
 
             if (isset($dados['pedido_status'])) {
                 HistoricoStatusPedido::registrar($pedido->id, $statusAnterior, $dados['pedido_status'], Auth::id());
+                PedidoExternoStatusObserver::sincronizar($pedido);
             }
 
             if ($pedido->pedido_sessao_mesa_id) {

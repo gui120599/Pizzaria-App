@@ -3,6 +3,8 @@
 namespace App\Providers;
 
 use App\Http\Controllers\MesaClienteController;
+use App\Http\Middleware\AutenticaCanalIntegracao;
+use App\Models\CanalIntegracao;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Foundation\Support\Providers\RouteServiceProvider as ServiceProvider;
 use Illuminate\Http\Request;
@@ -62,6 +64,19 @@ class RouteServiceProvider extends ServiceProvider
 
         // Checkout público: por IP, contra pedido em massa.
         RateLimiter::for('cardapio-checkout', fn (Request $request) => Limit::perMinute(20)->by('checkout:'.$request->ip()));
+
+        // API de parceiros (apps de delivery): por canal, já autenticado pelo
+        // parceiro.canal. Resposta no formato de erro do contrato.
+        RateLimiter::for('parceiros', function (Request $request) {
+            $canal = $request->attributes->get(AutenticaCanalIntegracao::ATRIBUTO);
+
+            return Limit::perMinute((int) config('pizzaria.integracao.limite_por_minuto'))
+                ->by($canal instanceof CanalIntegracao ? 'canal:'.$canal->id : 'ip:'.$request->ip())
+                ->response(fn (Request $request, array $headers) => response()->json([
+                    'erro' => 'limite_excedido',
+                    'mensagem' => 'Limite de requisições por minuto excedido. Tente novamente em instantes.',
+                ], 429, $headers));
+        });
 
         $this->routes(function () {
             Route::middleware('api')

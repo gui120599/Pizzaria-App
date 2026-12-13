@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\FormaTrocoEnum;
 use App\Enums\TipoPagamentoMaquininhaEnum;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -30,6 +31,7 @@ class OpcoesPagamento extends Model
         'opcaopag_pix_cnpj',
         'opcaopag_carteira_influenciador',
         'opcaopag_haver_cliente',
+        'opcaopag_fora_do_caixa',
         'opcaopag_troco_padrao',
         'opcaopag_confirmavel_no_pedido',
         'opcaopag_tarifa_percentual',
@@ -47,6 +49,7 @@ class OpcoesPagamento extends Model
         'opcaopag_pix_cnpj' => 'boolean',
         'opcaopag_carteira_influenciador' => 'boolean',
         'opcaopag_haver_cliente' => 'boolean',
+        'opcaopag_fora_do_caixa' => 'boolean',
         'opcaopag_troco_padrao' => FormaTrocoEnum::class,
         'opcaopag_confirmavel_no_pedido' => 'boolean',
         'opcaopag_tarifa_percentual' => 'decimal:2',
@@ -119,6 +122,26 @@ class OpcoesPagamento extends Model
     }
 
     /**
+     * Recebida por terceiro (app de delivery): não passa pela gaveta nem pelas
+     * maquininhas, fica fora do esperado do fechamento e das listas de
+     * recebimento manual (scopeRecebidasNaLoja).
+     */
+    public function ehForaDoCaixa(): bool
+    {
+        return (bool) $this->opcaopag_fora_do_caixa;
+    }
+
+    /**
+     * Serve de forma de um canal de app de delivery: fora do caixa e sem envio
+     * automático de NFC-e (a nota do pedido de app é do app; o ERP não emite).
+     * Mesma condição de scopeDoCanalDeApp.
+     */
+    public function serveParaCanalDeApp(): bool
+    {
+        return $this->ehForaDoCaixa() && ! $this->opcaopag_envio_automatico_nfe;
+    }
+
+    /**
      * A forma "Em haver" (tPag 05, crédito loja). Normalmente criada pelo
      * HaverClienteSeeder no deploy; cria aqui se ainda não existir.
      */
@@ -148,6 +171,27 @@ class OpcoesPagamento extends Model
     public function scopeSemCarteira($query)
     {
         return $query->where('opcaopag_carteira_influenciador', false)->where('opcaopag_haver_cliente', false);
+    }
+
+    /**
+     * Formas que o operador recebe na loja (PDV, cardápio, entrega, telas
+     * legadas): sem as "fora do caixa", que só entram pela venda automática
+     * do pedido de app (FinalizadorVendaPedidoExterno).
+     */
+    public function scopeRecebidasNaLoja(Builder $query): Builder
+    {
+        return $query->where($query->qualifyColumn('opcaopag_fora_do_caixa'), false);
+    }
+
+    /**
+     * Formas que servem a um canal de app de delivery (serveParaCanalDeApp):
+     * fora do caixa e sem envio automático de NFC-e.
+     */
+    public function scopeDoCanalDeApp(Builder $query): Builder
+    {
+        return $query
+            ->where($query->qualifyColumn('opcaopag_fora_do_caixa'), true)
+            ->where($query->qualifyColumn('opcaopag_envio_automatico_nfe'), false);
     }
 
     /**

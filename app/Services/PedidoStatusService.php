@@ -9,6 +9,7 @@ use App\Models\HistoricoStatusPedido;
 use App\Models\Pedido;
 use App\Models\SessaoMesa;
 use App\Models\User;
+use App\Observers\PedidoExternoStatusObserver;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -194,6 +195,7 @@ class PedidoStatusService
             ]);
 
             HistoricoStatusPedido::registrar($fresco->id, $atual->value, StatusPedidoEnum::CANCELADO->value, $ator?->id ?? auth()->id());
+            PedidoExternoStatusObserver::sincronizar($fresco);
 
             // updateQuietly não dispara o PedidoObserver: o gancho da comissão é explícito.
             app(ComissaoService::class)->cancelar($fresco);

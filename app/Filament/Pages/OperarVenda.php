@@ -965,7 +965,7 @@ class OperarVenda extends Page
             $itens = ItensPedido::whereIn('id', collect($itemPedidoIds)->all())
                 ->where('item_pedido_status', 'INSERIDO')
                 ->whereNull('item_pedido_venda_id')
-                ->whereHas('pedido', fn ($query) => $query->whereNotIn('pedido_status', ContaMesa::STATUS_FORA_DA_CONTA))
+                ->whereHas('pedido', fn ($query) => $query->whereNotIn('pedido_status', ContaMesa::STATUS_FORA_DA_CONTA)->excetoAppParceiro())
                 ->with('adicionaisItemPedido', 'produto', 'pedido.sessaoMesa')
                 ->orderBy('item_pedido_pedido_id')
                 ->orderBy('id')
@@ -1164,6 +1164,11 @@ class OperarVenda extends Page
 
     // ── Aba Pedidos avulsos ─────────────────────────────────────────────────
 
+    /**
+     * Pedido de app de delivery parceiro fica de fora (D28), aqui e em
+     * lancarItensPedido(): a venda dele nasce no "Retirado", com a forma do
+     * canal e sem NFC-e; lançado no PDV, seria recebido de novo com outra forma.
+     */
     #[Computed]
     public function pedidosAvulsos()
     {
@@ -1190,6 +1195,7 @@ class OperarVenda extends Page
             // continua aparecendo pra o operador lançar/desmarcar.
             // Pedidos de mesa ficam só na aba Mesas.
             ->whereNull('pedido_sessao_mesa_id')
+            ->excetoAppParceiro()
             ->where(fn ($query) => $query
                 ->whereDoesntHave('item_pedido_pedido_id', fn ($q) => $q
                     ->where('item_pedido_status', 'INSERIDO')
@@ -1494,7 +1500,7 @@ class OperarVenda extends Page
     #[Computed]
     public function opcoesPagamento()
     {
-        return OpcoesPagamento::all();
+        return OpcoesPagamento::recebidasNaLoja()->get();
     }
 
     #[Computed]

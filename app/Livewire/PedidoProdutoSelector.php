@@ -222,6 +222,24 @@ class PedidoProdutoSelector extends Component
             && Pedido::whereKey($this->pedidoId)->whereNotNull('pedido_sessao_mesa_id')->exists();
     }
 
+    /**
+     * Pedido de app de delivery parceiro não muda por este seletor (D21):
+     * itens e preço vêm do app. Recusa no servidor com aviso, além dos botões
+     * desabilitados do Atender Pedido (somente leitura).
+     */
+    protected function recusaPedidoDeApp(): bool
+    {
+        $pedido = $this->pedidoId !== null ? Pedido::find($this->pedidoId) : null;
+
+        if (! $pedido?->ehDeAppParceiro()) {
+            return false;
+        }
+
+        $this->erroPromocao = $pedido->avisoEdicaoAppParceiro();
+
+        return true;
+    }
+
     public function mount(?int $pedidoId = null, array $itensIniciais = [], ?int $clientePadraoId = null, bool $layoutDesktop = false): void
     {
         $this->pedidoId = $pedidoId;
@@ -525,6 +543,10 @@ class PedidoProdutoSelector extends Component
             return true;
         }
 
+        if ($this->recusaPedidoDeApp()) {
+            return false;
+        }
+
         $lancamento = app(LancamentoItemPedidoService::class);
 
         try {
@@ -793,6 +815,10 @@ class PedidoProdutoSelector extends Component
             $this->adicionarOfertaNaPrevia($gatilho, $oferta->setRelation('regra', $regra));
             $this->notificarPai();
 
+            return;
+        }
+
+        if ($this->recusaPedidoDeApp()) {
             return;
         }
 
@@ -1364,6 +1390,10 @@ class PedidoProdutoSelector extends Component
 
     protected function ajustarQtd(string $itemId, float $delta): void
     {
+        if ($this->recusaPedidoDeApp()) {
+            return;
+        }
+
         foreach ($this->itens as &$item) {
             if ((string) $item['id'] !== (string) $itemId) {
                 continue;
@@ -1481,6 +1511,10 @@ class PedidoProdutoSelector extends Component
 
     public function removerItem(string $itemId): void
     {
+        if ($this->recusaPedidoDeApp()) {
+            return;
+        }
+
         // ids das linhas de oferta removidas em cascata (item-gatilho removido
         // leva a(s) linha(s) de oferta vinculada(s) junto — não faz sentido
         // manter a brotinho promocional sem a pizza que a habilitou).
@@ -1562,6 +1596,12 @@ class PedidoProdutoSelector extends Component
     {
         $itemId = $this->editItemId;
         if (! $itemId) {
+            return;
+        }
+
+        if ($this->recusaPedidoDeApp()) {
+            $this->fecharEditModal();
+
             return;
         }
 

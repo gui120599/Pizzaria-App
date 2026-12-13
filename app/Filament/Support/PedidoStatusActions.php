@@ -6,6 +6,7 @@ use App\Enums\MotivoCancelamentoEnum;
 use App\Enums\StatusPedidoEnum;
 use App\Exceptions\TransicaoPedidoInvalidaException;
 use App\Models\Pedido;
+use App\Models\PedidoExterno;
 use App\Models\ProducaoItem;
 use App\Models\User;
 use App\Services\Cozinha\ProducaoService;
@@ -14,11 +15,13 @@ use App\Support\Cozinha\ModuloCozinha;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
+use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Js;
 
@@ -93,6 +96,45 @@ class PedidoStatusActions
     }
 
     /**
+     * INICIADO → ABERTO para o pedido de app de delivery (D22): o "Aceitar"
+     * pergunta o tempo estimado (padrão: tempo de preparo do canal), que vai
+     * para pedidos_externos e é devolvido ao app no GET do pedido. O tempo é
+     * gravado na mesma transação da confirmação: se ela falhar (outro
+     * operador já aceitou ou recusou), nada fica gravado.
+     */
+    public static function aceitarDoApp(): Action
+    {
+        return Action::make('aceitarDoApp')
+            ->label('Aceitar')
+            ->icon(Heroicon::OutlinedCheck)
+            ->color('success')
+            ->modalHeading(fn (array $arguments): string => 'Aceitar pedido #'.($arguments['pedido'] ?? '').self::sufixoCanal($arguments))
+            ->modalDescription('O app recebe o pedido como aceito, com o tempo estimado abaixo.')
+            ->modalSubmitActionLabel('Aceitar pedido')
+            ->modalWidth('md')
+            ->fillForm(fn (array $arguments): array => [
+                'tempo_estimado' => self::pedidoExternoDos($arguments)?->canal?->tempo_preparo_minutos ?? self::TEMPO_ESTIMADO_PADRAO,
+            ])
+            ->schema([
+                TextInput::make('tempo_estimado')
+                    ->label('Tempo estimado (minutos)')
+                    ->integer()
+                    ->minValue(5)
+                    ->maxValue(240)
+                    ->required()
+                    ->suffix('min'),
+            ])
+            ->action(fn (array $arguments, array $data) => self::executar(
+                $arguments,
+                fn (PedidoStatusService $s, Pedido $p, ?User $ator) => DB::transaction(function () use ($s, $p, $ator, $data): Pedido {
+                    $p->pedidoExterno()->update(['tempo_estimado_minutos' => (int) $data['tempo_estimado']]);
+
+                    return $s->confirmar($p, $ator);
+                }),
+            ));
+    }
+
+    /**
      * PRONTO → EM TRANSPORTE escolhendo o entregador. O select só aparece quando
      * a operação atribui entregador (config); sem isso, a ação é um clique só.
      */
@@ -133,9 +175,13 @@ class PedidoStatusActions
             ->icon(Heroicon::OutlinedXMark)
             ->color('danger')
             ->requiresConfirmation()
-            ->modalHeading(fn (array $arguments) => 'Rejeitar pedido #'.($arguments['pedido'] ?? ''))
-            ->modalDescription('O pedido é cancelado e as promoções usadas voltam ao saldo.')
-            ->modalSubmitActionLabel('Rejeitar pedido')
+            ->modalHeading(fn (array $arguments): string => self::pedidoExternoDos($arguments)
+                ? 'Recusar pedido #'.($arguments['pedido'] ?? '').self::sufixoCanal($arguments)
+                : 'Rejeitar pedido #'.($arguments['pedido'] ?? ''))
+            ->modalDescription(fn (array $arguments): string => self::pedidoExternoDos($arguments)
+                ? 'O pedido é cancelado e o app passa a vê-lo como recusado, com o motivo escolhido.'
+                : 'O pedido é cancelado e as promoções usadas voltam ao saldo.')
+            ->modalSubmitActionLabel(fn (array $arguments): string => self::pedidoExternoDos($arguments) ? 'Recusar pedido' : 'Rejeitar pedido')
             ->schema(self::camposMotivo())
             ->action(fn (array $arguments, array $data) => self::executar(
                 $arguments,
@@ -205,7 +251,8 @@ class PedidoStatusActions
 
     /**
      * Copia o link público de acompanhamento (o mesmo que o cardápio manda ao
-     * cliente) para o atendente colar no WhatsApp.
+     * cliente) para o atendente colar no WhatsApp. Escondido no pedido de app
+     * de delivery: o cliente acompanha pelo app.
      */
     public static function copiarLinkAcompanhamento(): Action
     {
@@ -213,6 +260,7 @@ class PedidoStatusActions
             ->label('Copiar link de acompanhamento')
             ->icon(Heroicon::OutlinedLink)
             ->color('gray')
+            ->hidden(fn (?Pedido $record): bool => (bool) $record?->ehDeAppParceiro())
             ->alpineClickHandler(fn (?Pedido $record): string => self::jsCopiarLink($record?->linkAcompanhamento() ?? ''));
     }
 
@@ -483,6 +531,37 @@ class PedidoStatusActions
                 ->required(fn (Get $get): bool => $get('motivo') === MotivoCancelamentoEnum::OUTRO->value)
                 ->helperText(fn (Get $get): ?string => $get('motivo') === MotivoCancelamentoEnum::OUTRO->value ? 'Descreva o que aconteceu.' : null),
         ];
+    }
+
+    /** Tempo estimado sugerido quando o canal não tem tempo de preparo. */
+    private const TEMPO_ESTIMADO_PADRAO = 40;
+
+    /**
+     * Dados do app do pedido dos argumentos, ou null quando o pedido não é de
+     * app de delivery. Só os textos e o padrão do modal usam: é uma query
+     * leve, por pedido_id (unique), na abertura do modal.
+     *
+     * @param  array<string, mixed>  $arguments
+     */
+    private static function pedidoExternoDos(array $arguments): ?PedidoExterno
+    {
+        $pedidoId = $arguments['pedido'] ?? null;
+
+        if ($pedidoId === null) {
+            return null;
+        }
+
+        return PedidoExterno::with(['canal' => fn ($q) => $q->withTrashed()->select(['id', 'nome', 'tempo_preparo_minutos'])])
+            ->where('pedido_id', $pedidoId)
+            ->first();
+    }
+
+    /** @param  array<string, mixed>  $arguments */
+    private static function sufixoCanal(array $arguments): string
+    {
+        $canal = self::pedidoExternoDos($arguments)?->canal?->nome;
+
+        return $canal ? " ({$canal})" : '';
     }
 
     /** Resolve o pedido dos argumentos ou lança 404 — usado nas ações que só leem. */

@@ -112,7 +112,7 @@ class CorrecaoPagamentoService
     {
         return DB::transaction(function () use ($pagamento, $opcaoId, $maquininhaId, $cartaoId, $justificativa): PagamentosVenda {
             $pagamento = $this->travarPagamento($pagamento);
-            $opcao = $this->opcaoSemTaxa($opcaoId);
+            $opcao = $this->opcaoSemTaxa($opcaoId, $pagamento->venda);
             $antes = $this->retratoPagamento($pagamento);
 
             $this->aplicarForma($pagamento, $opcao, $maquininhaId, $cartaoId);
@@ -153,7 +153,8 @@ class CorrecaoPagamentoService
                     .') precisa ser igual ao pagamento (R$ '.number_format((float) $pagamento->pg_venda_valor_pagamento, 2, ',', '.').').');
             }
 
-            $opcoes = array_map(fn (array $parte): OpcoesPagamento => $this->opcaoSemTaxa((int) $parte['opcao_id']), $partes);
+            $vendaDeApp = $pagamento->venda->temPedidoDeAppParceiro();
+            $opcoes = array_map(fn (array $parte): OpcoesPagamento => $this->opcaoSemTaxa((int) $parte['opcao_id'], $pagamento->venda, $vendaDeApp), $partes);
             $antes = $this->retratoPagamento($pagamento);
             $troco = (float) $pagamento->pg_venda_valor_troco;
 
@@ -264,12 +265,30 @@ class CorrecaoPagamentoService
         return $pagamento;
     }
 
-    private function opcaoSemTaxa(int $opcaoId): OpcoesPagamento
+    /**
+     * A forma nova da correção: sem acréscimo/desconto e do lado certo do
+     * caixa. Venda de pedido de app (Venda::temPedidoDeAppParceiro) só aceita
+     * forma de canal de app (fora do caixa e sem NFC-e automática); as demais
+     * vendas não aceitam forma fora do caixa.
+     *
+     * @param  bool|null  $vendaDeApp  já calculado pelo chamador (divisão); null consulta a venda
+     */
+    private function opcaoSemTaxa(int $opcaoId, Venda $venda, ?bool $vendaDeApp = null): OpcoesPagamento
     {
         $opcao = OpcoesPagamento::find($opcaoId);
 
         if (! $opcao) {
             throw new CorrecaoPagamentoException('Forma de pagamento não encontrada.');
+        }
+
+        $vendaDeApp ??= $venda->temPedidoDeAppParceiro();
+
+        if ($vendaDeApp && ! $opcao->serveParaCanalDeApp()) {
+            throw new CorrecaoPagamentoException("A venda é de pedido de app de delivery: só aceita forma do canal (fora do caixa e sem NFC-e automática), não \"{$opcao->opcaopag_nome}\".");
+        }
+
+        if (! $vendaDeApp && $opcao->ehForaDoCaixa()) {
+            throw new CorrecaoPagamentoException("A forma \"{$opcao->opcaopag_nome}\" é de app de delivery (fora do caixa) e não vale para venda recebida na loja.");
         }
 
         if (in_array($opcao->opcaopag_tipo_taxa, ['ACRESCENTAR', 'DESCONTAR'], true) && (float) $opcao->opcaopag_valor_percentual_taxa > 0) {

@@ -173,7 +173,11 @@ class StoneRecebimentoService
         return "A maquininha {$maquininha->nome} já tem {$this->limiteDePedidosAbertos()} pedidos abertos. Feche ou cancele pedidos em Financeiro › Pedidos Stone.";
     }
 
-    /** Motivo pelo qual o alvo, em si, não é cobrável (null = cobrável). */
+    /**
+     * Motivo pelo qual o alvo, em si, não é cobrável (null = cobrável). Pedido
+     * de app de delivery parceiro nunca é: a venda dele nasce no "Retirado",
+     * com a forma do canal e sem NFC-e (D23).
+     */
     private function motivoAlvoNaoCobravel(Pedido|SessaoMesa|Venda $alvo): ?string
     {
         if ($alvo instanceof Venda) {
@@ -190,6 +194,10 @@ class StoneRecebimentoService
 
         if (filled($alvo->pedido_venda_id)) {
             return 'O pedido já foi recebido no PDV.';
+        }
+
+        if ($alvo->ehDeAppParceiro()) {
+            return 'Pedido de app de delivery é cobrado pelo app, não na maquininha.';
         }
 
         // Itens lançados em venda do PDV: o recebimento é de lá. A venda criada pela

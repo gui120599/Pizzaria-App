@@ -73,6 +73,7 @@
                     'status' => $status,
                     'acaoPrimaria' => $this->acaoPrimaria($pedido),
                     'rotuloPrimario' => $this->rotuloPrimario($pedido),
+                    'iconePrimario' => $this->iconePrimario($pedido),
                     'acaoCancelar' => $acaoCancelar,
                     'podeCancelar' => $status->podeSerCancelado(),
                 ])
@@ -80,7 +81,7 @@
         @empty
             <p class="px-2 py-6 text-center text-xs text-gray-400">
                 @if ($ehIniciado)
-                    Nenhum pedido do cardápio aguardando.
+                    Nenhum pedido do cardápio ou de app aguardando.
                 @else
                     Nada aqui.
                 @endif

@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\MotivoCancelamentoEnum;
+use App\Enums\PedidoOrigemEnum;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -12,6 +13,9 @@ class Venda extends Model
     use HasFactory;
 
     protected $table = 'vendas';
+
+    /** Por que o ERP não emite NFC-e da venda com pedido de app de delivery (temPedidoDeAppParceiro). */
+    public const MOTIVO_SEM_NFE_APP_PARCEIRO = 'Venda de pedido de app de delivery: a nota é do app, o ERP não emite.';
 
     protected $fillable = [
         'venda_id_nfe',
@@ -111,6 +115,33 @@ class Venda extends Model
         // Só é "sem item fiscal" quando há cortesia e nada cobrado (venda sem item algum não é caso nosso).
         return ! $this->itensVenda()->where('item_venda_cortesia', true)->exists()
             || $this->itensVenda()->where('item_venda_cortesia', false)->exists();
+    }
+
+    /**
+     * A venda leva algum pedido de app de delivery (origem APP_PARCEIRO)? A
+     * nota desse pedido é do app: o ERP nunca emite NFC-e para essa venda
+     * (guarda de ReenvioNfeService, EmissaoNfeAutomaticaService e
+     * NfeIoService::emitir).
+     *
+     * Confere as duas ligações entre pedido e venda: o pedido inteiro
+     * (`pedidos.pedido_venda_id`, gravada ao finalizar) e os itens lançados
+     * no caixa (`itens_pedidos.item_pedido_venda_id`, gravada no lançamento,
+     * antes de finalizar). Pedido excluído conta igual.
+     */
+    public function temPedidoDeAppParceiro(): bool
+    {
+        if ($this->getKey() === null) {
+            return false;
+        }
+
+        return Pedido::withTrashed()
+            ->where('pedido_origem', PedidoOrigemEnum::APP_PARCEIRO->value)
+            ->where(fn (Builder $query): Builder => $query
+                ->where('pedido_venda_id', $this->getKey())
+                ->orWhereIn('id', ItensPedido::query()
+                    ->select('item_pedido_pedido_id')
+                    ->where('item_pedido_venda_id', $this->getKey())))
+            ->exists();
     }
 
     public function pagamentos()

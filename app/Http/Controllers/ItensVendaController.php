@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\PedidoOrigemEnum;
 use App\Exceptions\EstoqueInsuficienteException;
 use App\Models\AdicionaisItemPedido;
 use App\Models\AdicionaisItemVenda;
@@ -21,6 +22,9 @@ use Illuminate\Support\Facades\DB;
 
 class ItensVendaController extends Controller
 {
+    /** Resposta das rotas legadas que lançam pedido na venda quando o pedido é de app de delivery. */
+    public const ERRO_PEDIDO_APP_PARCEIRO = 'Pedido de app de delivery não é lançado no caixa: a venda dele é criada no "Retirado", com a forma do canal.';
+
     protected $vendaService;
 
     public function __construct(VendaService $vendaService)
@@ -179,6 +183,7 @@ class ItensVendaController extends Controller
         $pedidos = Pedido::where('pedido_sessao_mesa_id', $sessaoMesa_id)
             ->whereNotIn('pedido_status', ['CANCELADO', 'FINALIZADO'])
             ->whereNull('pedido_venda_id')
+            ->excetoAppParceiro()
             ->get();
 
         foreach ($pedidos as $pedido) {
@@ -218,6 +223,7 @@ class ItensVendaController extends Controller
         $pedidos = Pedido::where('pedido_sessao_mesa_id', $sessaoMesa_id)
             ->whereNotIn('pedido_status', ['CANCELADO', 'FINALIZADO'])
             ->whereNull('pedido_venda_id')
+            ->excetoAppParceiro()
             ->get();
 
         foreach ($pedidos as $pedido) {
@@ -257,6 +263,7 @@ class ItensVendaController extends Controller
         $itensPedido = ItensPedido::whereIn('id', $item_ids)
             ->whereNull('item_pedido_venda_id')
             ->where('item_pedido_status', 'INSERIDO')
+            ->whereDoesntHave('pedido', fn ($pedido) => $pedido->withTrashed()->where('pedido_origem', PedidoOrigemEnum::APP_PARCEIRO->value))
             ->with('adicionaisItemPedido', 'produto')
             ->get();
 
@@ -378,6 +385,11 @@ class ItensVendaController extends Controller
         return response()->json(['success' => 'Itens removidos e pedidos atualizados para ENTREGUE'], 200);
     }
 
+    /**
+     * Pedido de app de delivery (APP_PARCEIRO) é recusado (D28): a venda dele
+     * nasce no "Retirado", com a forma do canal e sem NFC-e; lançado aqui,
+     * seria recebido de novo com outra forma e poderia emitir nota.
+     */
     public function adicionarItensPedido(Request $request)
     {
         // Recebe os IDs dos pedidos e o ID da venda do request
@@ -391,18 +403,21 @@ class ItensVendaController extends Controller
             return response()->json(['error' => 'Venda não encontrada'], 404);
         }
 
+        if (Pedido::withTrashed()->whereKey($pedido_id)->where('pedido_origem', PedidoOrigemEnum::APP_PARCEIRO->value)->exists()) {
+            return response()->json(['error' => self::ERRO_PEDIDO_APP_PARCEIRO], 422);
+        }
+
         // Obter todos os itens dos pedidos fornecidos
         $itensPedido = ItensPedido::where('item_pedido_pedido_id', $pedido_id)
             ->where('item_pedido_status', 'INSERIDO')
             ->whereHas('pedido', function ($query) {
-                $query->whereNull('pedido_venda_id');
+                $query->whereNull('pedido_venda_id')->excetoAppParceiro();
             })
             ->get();
 
         $this->adicionarItensPedidoNaVenda($venda_id, $itensPedido);
 
-        ItensPedido::where('item_pedido_pedido_id', $pedido_id)
-            ->where('item_pedido_status', 'INSERIDO')
+        ItensPedido::whereIn('id', $itensPedido->pluck('id'))
             ->update(['item_pedido_venda_id' => $venda_id]);
 
         $this->vendaService->atualizarValoresdaVenda($venda_id);
@@ -846,6 +861,7 @@ class ItensVendaController extends Controller
         // Obter todos os itens dos pedidos fornecidos
         $itensPedido = ItensPedido::where('item_pedido_pedido_id', $pedido_id)
             ->where('item_pedido_status', 'INSERIDO')
+            ->whereHas('pedido', fn ($pedido) => $pedido->excetoAppParceiro())
             ->get();
 
         foreach ($itensPedido as $item) {

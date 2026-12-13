@@ -98,6 +98,10 @@ Route::prefix('mesa/{mesa:mesa_codigo_qr}')->name('mesa-cliente.')->controller(M
 
 Route::get('/Produto/{produto}', [ProdutoController::class, 'show'])->name('produto.show');
 
+// Documentação da API de parceiros (apps de delivery), pública e com noindex:
+// o parceiro lê antes de receber o token. Redoc por CDN lendo o openapi.yaml.
+Route::view('/parceiros/api', 'parceiros.api-docs')->name('parceiros.api.docs');
+
 // Página pública (fora do painel Filament) exibida logo após o autocadastro
 // em /influenciadores/register — o influenciador nasce "pendente" e não
 // consegue entrar no painel até o staff aprovar, então mostramos um aviso

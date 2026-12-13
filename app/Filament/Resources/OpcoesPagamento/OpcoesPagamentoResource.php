@@ -204,6 +204,12 @@ class OpcoesPagamentoResource extends Resource
                             }
                         }),
 
+                    Toggle::make('opcaopag_fora_do_caixa')
+                        ->label('Fora do caixa (recebido por app/terceiro)')
+                        ->default(false)
+                        ->inline()
+                        ->helperText('O cliente pagou no app de delivery: o valor não passa pela gaveta nem pelas maquininhas. Fica fora do esperado do fechamento (aparece como "Recebido nos apps") e não aparece no PDV, no cardápio nem na entrega. Use na forma do canal de integração; a receita cai na "Conta financeira" desta forma.'),
+
                     ToggleButtons::make('opcaopag_troco_padrao')
                         ->label('Troco padrão')
                         ->options(FormaTrocoEnum::class)
@@ -250,7 +256,7 @@ class OpcoesPagamentoResource extends Resource
                     ->label('No Cardápio'),
 
                 ToggleColumn::make('opcaopag_stone_integrada')
-                ->label('Connect Stone'),
+                    ->label('Connect Stone'),
 
                 TextColumn::make('planoReceita.nome')
                     ->label('Plano de receita')

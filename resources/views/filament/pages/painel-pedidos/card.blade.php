@@ -10,7 +10,10 @@
       não o `opcao_entrega.id === 3` hardcoded da tela antiga);
     - entregador aparece quando há um atribuído;
     - o aviso "já pago" aparece quando o pedido tem venda finalizada;
-    - o botão primário vem de $acaoPrimaria.
+    - o botão primário vem de $acaoPrimaria;
+    - pedido de app de delivery (D22) troca o selo do tipo de atendimento pela
+      etiqueta do canal e mostra "Pago no app", TESTE (canal em modo teste),
+      os alertas do pedido externo e o tempo estimado depois do aceite.
 
     Relações do Pedido usam withDefault() (cliente, opcaoEntrega, sessaoMesa.mesa),
     então NUNCA vêm null: checar a FK, não o objeto.
@@ -18,6 +21,7 @@
 @php
     use App\Enums\UrgenciaPedidoEnum;
     use App\Filament\Support\PedidoStatusActions;
+    use App\Services\Integracao\Pedidos\CancelamentoPedidoExterno;
     use App\Support\FormatoDuracao;
     use App\Support\FormatoQuantidade;
 
@@ -32,6 +36,10 @@
     $podeVerProducao = $temProducao && auth()->user()?->can('viewAny', \App\Models\ProducaoItem::class);
     $podePriorizar = $temProducao && $pedido->pedido_producao_status?->aindaNaCozinha() && auth()->user()?->can('priorizar', \App\Models\ProducaoItem::class);
     $podeLiberar = (int) ($pedido->producao_segurados ?? 0) > 0 && auth()->user()?->can('priorizar', \App\Models\ProducaoItem::class);
+    $externo = $pedido->ehDeAppParceiro() ? $pedido->pedidoExterno : null;
+    $canal = $externo?->canal;
+    $alertasApp = collect($externo?->alertas ?? []);
+    $rotulosAlerta = ['divergencia_preco' => 'Preço diferente do canal', 'produto_pausado' => 'Produto pausado'];
 @endphp
 
 <div
@@ -54,12 +62,24 @@
                 </span>
             @endif
 
-            <span class="ml-1 inline-block rounded-full bg-gray-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-gray-600 dark:bg-white/10 dark:text-gray-300">
-                {{ $tipoAtendimento->label() }}
-            </span>
+            @if ($externo)
+                <span class="ml-1 inline-block rounded-full bg-violet-600 px-1.5 py-0.5 text-[10px] font-bold uppercase text-white" title="Pedido do app de delivery">
+                    {{ $canal?->nome ?? 'App de delivery' }}
+                </span>
+
+                @if ($canal?->modo_teste)
+                    <span class="ml-1 inline-block rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:bg-amber-500/15 dark:text-amber-400" title="Canal em modo teste">
+                        TESTE
+                    </span>
+                @endif
+            @else
+                <span class="ml-1 inline-block rounded-full bg-gray-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-gray-600 dark:bg-white/10 dark:text-gray-300">
+                    {{ $tipoAtendimento->label() }}
+                </span>
+            @endif
 
             <div class="truncate text-xs text-gray-500 dark:text-gray-400">
-                {{ $pedido->opcaoEntrega->opcaoentrega_nome }}
+                {{ $pedido->rotuloEntrega() }}
                 @if ($pedido->pedido_cliente_id)
                     &middot; {{ $pedido->cliente->cliente_nome }}
                     @if ($pedido->cliente->cliente_celular)
@@ -94,6 +114,41 @@
             @endif
         </div>
     </div>
+
+    {{-- Pedido de app: alertas (o pedido de cancelamento em destaque) e o
+         tempo estimado informado no aceite. --}}
+    @if ($externo && ($alertasApp->isNotEmpty() || $externo->tempo_estimado_minutos))
+        <div class="mt-2 flex flex-col gap-1 px-3">
+            @foreach ($alertasApp as $alerta)
+                @if (($alerta['tipo'] ?? null) === CancelamentoPedidoExterno::ALERTA_CANCELAMENTO_SOLICITADO)
+                    <div class="flex items-start gap-1.5 rounded-md border border-danger-300 bg-danger-50 px-2 py-1.5 text-xs font-bold text-danger-700 dark:border-danger-500/40 dark:bg-danger-500/10 dark:text-danger-400">
+                        <x-heroicon-m-exclamation-triangle class="mt-0.5 h-4 w-4 shrink-0" />
+                        <div>
+                            O app pediu cancelamento
+                            <span class="block font-normal">{{ $alerta['mensagem'] ?? '' }}</span>
+                        </div>
+                    </div>
+                @else
+                    <div class="flex items-start gap-1.5 rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-800 ring-1 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-400 dark:ring-amber-500/30">
+                        <x-heroicon-m-exclamation-circle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span>
+                            @if (isset($rotulosAlerta[$alerta['tipo'] ?? '']))
+                                <span class="font-semibold">{{ $rotulosAlerta[$alerta['tipo']] }}:</span>
+                            @endif
+                            {{ $alerta['mensagem'] ?? '' }}
+                        </span>
+                    </div>
+                @endif
+            @endforeach
+
+            @if ($externo->tempo_estimado_minutos)
+                <div class="flex items-center gap-1.5 text-xs font-medium text-gray-600 dark:text-gray-300">
+                    <x-heroicon-m-clock class="h-3.5 w-3.5 shrink-0 text-gray-400" />
+                    <span>Tempo estimado: {{ $externo->tempo_estimado_minutos }} min</span>
+                </div>
+            @endif
+        </div>
+    @endif
 
     {{-- Endereço, só para quem sai para entrega --}}
     @if ($pedido->exigeEntrega() && $pedido->pedido_endereco_entrega)
@@ -162,6 +217,14 @@
             <x-heroicon-m-check-badge class="h-4 w-4 shrink-0" />
             Já pago &middot; venda #{{ $pedido->pedido_venda_id }}
         </div>
+    @elseif ($externo)
+        <div class="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-success-700 dark:text-success-400">
+            <x-heroicon-m-check-badge class="h-4 w-4 shrink-0" />
+            Pago no app
+            @if ($externo->metodo_pagamento)
+                &middot; {{ $externo->metodo_pagamento }}
+            @endif
+        </div>
     @endif
     </div>{{-- fim da área clicável --}}
 
@@ -206,13 +269,16 @@
                     Imprimir pedido
                 </a>
 
-                <button
-                    type="button"
-                    x-on:click="open = false; {{ PedidoStatusActions::jsCopiarLink($pedido->linkAcompanhamento()) }}"
-                    class="block w-full px-3 py-2 text-left text-xs text-gray-700 hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-white/5"
-                >
-                    Copiar link de acompanhamento
-                </button>
+                {{-- O link de acompanhamento é do cardápio: o cliente do app acompanha pelo app. --}}
+                @unless ($externo)
+                    <button
+                        type="button"
+                        x-on:click="open = false; {{ PedidoStatusActions::jsCopiarLink($pedido->linkAcompanhamento()) }}"
+                        class="block w-full px-3 py-2 text-left text-xs text-gray-700 hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-white/5"
+                    >
+                        Copiar link de acompanhamento
+                    </button>
+                @endunless
 
                 <a
                     href="{{ \App\Filament\Pages\AtenderPedido::getUrl(['pedido' => $pedido->id]) }}"
@@ -284,7 +350,7 @@
                         x-on:click="open = false"
                         class="block w-full px-3 py-2 text-left text-xs text-danger-600 hover:bg-danger-50 dark:text-danger-400 dark:hover:bg-danger-500/10"
                     >
-                        {{ $acaoCancelar === 'rejeitar' ? 'Rejeitar pedido' : 'Cancelar pedido' }}
+                        {{ $acaoCancelar === 'rejeitar' ? ($externo ? 'Recusar pedido' : 'Rejeitar pedido') : 'Cancelar pedido' }}
                     </button>
                 @endif
             </div>
@@ -305,7 +371,7 @@
                 class="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-lg bg-primary-600 px-3 text-sm font-semibold text-white transition hover:bg-primary-500 disabled:opacity-50"
             >
                 {{ $rotuloPrimario }}
-                <x-heroicon-m-arrow-right class="h-4 w-4" />
+                <x-filament::icon :icon="$iconePrimario ?? 'heroicon-m-arrow-right'" class="h-4 w-4" />
             </button>
         @endif
     </div>

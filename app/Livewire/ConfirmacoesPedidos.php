@@ -12,10 +12,16 @@ use App\Services\PedidoStatusService;
 use App\Services\PromocaoAdicionalService;
 use App\Services\PromocaoRelampagoService;
 use App\Support\TotaisPedido;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Livewire\Attributes\Title;
 use Livewire\Component;
 
+/**
+ * Tela legada /confirmacoes: fila dos pedidos do cardápio online que esperam
+ * a loja confirmar. Pedido de app de delivery parceiro não entra nem é
+ * tocado aqui (D28): só o painel novo, que exige motivo na recusa, trata.
+ */
 #[Title('Confirmações de Pedidos')]
 class ConfirmacoesPedidos extends Component
 {
@@ -36,6 +42,18 @@ class ConfirmacoesPedidos extends Component
         abort_unless(auth()->user()->can('accept:pedido'), 403);
     }
 
+    /**
+     * Pedidos da fila desta tela, também contados no badge do menu legado
+     * (layouts/navigation).
+     *
+     * @return Builder<Pedido>
+     */
+    public static function pendentes(): Builder
+    {
+        return Pedido::where('pedido_status', 'INICIADO')
+            ->where('pedido_origem', PedidoOrigemEnum::CARDAPIO);
+    }
+
     public function confirmar(int $id): void
     {
         // Checagem aqui (e não só na rota) porque chamadas Livewire subsequentes
@@ -43,7 +61,7 @@ class ConfirmacoesPedidos extends Component
         // middleware da rota /confirmacoes.
         abort_unless(auth()->user()->can('accept:pedido'), 403);
 
-        $pedido = Pedido::find($id);
+        $pedido = Pedido::excetoAppParceiro()->find($id);
 
         if (! $pedido) {
             return;
@@ -61,7 +79,7 @@ class ConfirmacoesPedidos extends Component
     {
         abort_unless(auth()->user()->can('reject:pedido'), 403);
 
-        $pedido = Pedido::where('id', $id)->where('pedido_status', 'INICIADO')->first();
+        $pedido = Pedido::where('id', $id)->where('pedido_status', 'INICIADO')->excetoAppParceiro()->first();
         if (! $pedido) {
             return;
         }
@@ -81,7 +99,7 @@ class ConfirmacoesPedidos extends Component
 
     public function abrirEdicao(int $id): void
     {
-        $pedido = Pedido::find($id);
+        $pedido = Pedido::excetoAppParceiro()->find($id);
         if (! $pedido) {
             return;
         }
@@ -112,6 +130,7 @@ class ConfirmacoesPedidos extends Component
 
         $pedido = Pedido::where('id', $this->pedidoEditandoId)
             ->where('pedido_status', 'INICIADO')
+            ->excetoAppParceiro()
             ->first();
 
         if ($pedido) {
@@ -139,8 +158,7 @@ class ConfirmacoesPedidos extends Component
 
     public function render()
     {
-        $pedidos = Pedido::where('pedido_status', 'INICIADO')
-            ->where('pedido_origem', PedidoOrigemEnum::CARDAPIO)
+        $pedidos = static::pendentes()
             ->with([
                 'cliente',
                 'opcaoEntrega',
@@ -160,7 +178,7 @@ class ConfirmacoesPedidos extends Component
         }
 
         $opcoesEntregas = OpcoesEntregas::orderBy('opcaoentrega_nome')->get();
-        $opcoesPagamento = OpcoesPagamento::semCarteira()->orderBy('opcaopag_nome')->get();
+        $opcoesPagamento = OpcoesPagamento::semCarteira()->recebidasNaLoja()->orderBy('opcaopag_nome')->get();
 
         return view('livewire.confirmacoes-pedidos', compact('pedidos', 'opcoesEntregas', 'opcoesPagamento'));
     }

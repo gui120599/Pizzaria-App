@@ -69,6 +69,10 @@ class NfeIoService
      * POST e fica gravado em nf_emissoes mesmo se a NFe.io recusar — o número
      * só volta a ser usado pelo reenvio desta mesma venda.
      *
+     * Última guarda de todos os caminhos de emissão (PDV, Stone, reenvio,
+     * rotas legadas, relatório da sessão): venda com pedido de app de
+     * delivery é recusada (Venda::temPedidoDeAppParceiro), a nota é do app.
+     *
      * @param  NfEmissao::DECISAO_*  $decisao  se o envio foi decidido pela forma de pagamento ou pelo operador
      */
     public function emitir(Venda $venda, string $decisao = NfEmissao::DECISAO_MANUAL): array
@@ -81,6 +85,10 @@ class NfeIoService
             'pagamentos.cartao',
             'pagamentos.maquininha',
         ]);
+
+        if ($venda->temPedidoDeAppParceiro()) {
+            throw new NfeIoException(Venda::MOTIVO_SEM_NFE_APP_PARCEIRO);
+        }
 
         if (! $venda->temItemFiscal()) {
             throw new NfeIoException('Venda só de cortesia não gera NFC-e: não há item vendido para declarar.');

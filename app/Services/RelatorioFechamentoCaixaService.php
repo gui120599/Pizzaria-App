@@ -142,9 +142,11 @@ class RelatorioFechamentoCaixaService
 
     /**
      * Um item por pagamento das vendas do recorte e por recebimento de fiado
-     * que entrou no caixa (origem "fiado").
+     * que entrou no caixa (origem "fiado"). A forma fora do caixa (app de
+     * delivery) entra (é receita: DRE e contabilização), marcada em
+     * fora_do_caixa; só o fluxo e a conferência a deixam de fora.
      *
-     * @return Collection<int, array{id: int, origem: string, venda_id: ?int, sessao_id: ?int, finalizada_em: Carbon, opcao_id: ?int, forma: string, categoria: string, tipo: ?TipoPagamentoMaquininhaEnum, pix_cnpj: bool, maquininha_id: ?int, maquininha: string, operadora: string, bandeira: string, valor: float, troco: float, forma_troco: ?FormaTrocoEnum, entrada: float, taxa_percentual: ?float, taxa: float, sem_taxa: bool, prazo: ?PrazoRecebimentoMaquininhaEnum}>
+     * @return Collection<int, array{id: int, origem: string, venda_id: ?int, sessao_id: ?int, finalizada_em: Carbon, opcao_id: ?int, forma: string, categoria: string, tipo: ?TipoPagamentoMaquininhaEnum, pix_cnpj: bool, fora_do_caixa: bool, maquininha_id: ?int, maquininha: string, operadora: string, bandeira: string, valor: float, troco: float, forma_troco: ?FormaTrocoEnum, entrada: float, taxa_percentual: ?float, taxa: float, sem_taxa: bool, prazo: ?PrazoRecebimentoMaquininhaEnum}>
      */
     public function pagamentos(): Collection
     {
@@ -264,6 +266,7 @@ class RelatorioFechamentoCaixaService
                     'categoria' => $pixCnpj ? 'pix_cnpj' : self::categoriaDaVenda($opcao?->opcaopag_desc_nfe),
                     'tipo' => $tipo,
                     'pix_cnpj' => $pixCnpj,
+                    'fora_do_caixa' => (bool) $opcao?->ehForaDoCaixa(),
                     'maquininha_id' => $maquininhaId,
                     'maquininha' => self::nomeMaquininha($maquininhas->get($maquininhaId), padraoUsada: $tipo && ! $pagamento->pg_venda_maquininha_id),
                     'operadora' => self::nomeOperadora($maquininhas->get($maquininhaId)),
@@ -315,6 +318,7 @@ class RelatorioFechamentoCaixaService
                     'categoria' => self::categoriaDoFinanceiro($forma?->value),
                     'tipo' => $tipo,
                     'pix_cnpj' => $forma === FormaPagamento::PixCnpj,
+                    'fora_do_caixa' => false,
                     'maquininha_id' => $maquininhaId,
                     'maquininha' => self::nomeMaquininha($maquininhas->get($maquininhaId), padraoUsada: $tipo && ! $recebimento->maquininha_id),
                     'operadora' => self::nomeOperadora($maquininhas->get($maquininhaId)),
@@ -746,7 +750,9 @@ class RelatorioFechamentoCaixaService
             $componentes[$id] = array_fill_keys(array_keys(self::CATEGORIAS), $vazio);
         }
 
-        foreach ($this->pagamentosDasSessoes()->where('origem', 'venda') as $pagamento) {
+        // A forma fora do caixa (app de delivery) é receita, mas não passa pela
+        // gaveta nem pelas maquininhas: fica fora do esperado, como em calcularEsperado().
+        foreach ($this->pagamentosDasSessoes()->where('origem', 'venda')->where('fora_do_caixa', false) as $pagamento) {
             if (isset($componentes[$pagamento['sessao_id']])) {
                 // Entra o que o cliente entregou; o troco sai da forma em que foi devolvido.
                 $componentes[$pagamento['sessao_id']][$pagamento['categoria']]['vendas'] += $pagamento['entrada'];

@@ -21,7 +21,9 @@ use Illuminate\Database\Eloquent\Casts\AsEnumCollection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\URL;
@@ -207,6 +209,52 @@ class Pedido extends Model
         return $this->hasOne(Comissao::class, 'comissao_pedido_id');
     }
 
+    /**
+     * Dados do app de delivery parceiro, quando o pedido veio de um
+     * (origem APP_PARCEIRO).
+     *
+     * @return HasOne<PedidoExterno, $this>
+     */
+    public function pedidoExterno(): HasOne
+    {
+        return $this->hasOne(PedidoExterno::class, 'pedido_id');
+    }
+
+    /**
+     * Pedido recebido de um app de delivery parceiro (D21): itens, preço e
+     * desconto são os que o app cobrou. Nenhuma promoção, cortesia ou edição
+     * do ERP mexe nele; ajuste vira recusa ou cancelamento.
+     */
+    public function ehDeAppParceiro(): bool
+    {
+        return $this->pedido_origem === PedidoOrigemEnum::APP_PARCEIRO;
+    }
+
+    /**
+     * Forma de entrega para tela e comanda. O pedido de app não tem opção de
+     * entrega (D16) e o withDefault de opcaoEntrega mostraria "S/OPE": a
+     * entrega é feita pelo app.
+     */
+    public function rotuloEntrega(): string
+    {
+        if ($this->ehDeAppParceiro()) {
+            return 'Entrega pelo app';
+        }
+
+        return (string) $this->opcaoEntrega->opcaoentrega_nome;
+    }
+
+    /**
+     * Por que o pedido de app não pode ser alterado, com o nome do app (pt-BR,
+     * para aviso de tela e mensagem de erro).
+     */
+    public function avisoEdicaoAppParceiro(): string
+    {
+        $canal = $this->pedidoExterno?->canal?->nome;
+
+        return 'Pedido do app '.($canal ?? 'de delivery').': itens e preço vêm do app; para mudar, recuse ou cancele.';
+    }
+
     /** Forma de pagamento combinada com o cliente no atendimento — dado informativo, não uma cobrança real (ver PagamentosPedido). */
     public function pagamentosCombinados()
     {
@@ -290,6 +338,43 @@ class Pedido extends Model
     public function scopeReais(Builder $query): Builder
     {
         return $query->where($query->qualifyColumn('pedido_status'), '!=', StatusPedidoEnum::INICIADO->value);
+    }
+
+    /**
+     * Tudo menos pedido de app de delivery parceiro (D28): telas e comandos
+     * legados que lançam, editam ou cancelam pedido por conta própria (PDV,
+     * pedidos:zerar-iniciados, /confirmacoes) não podem pegar um pedido de app.
+     *
+     * @return Builder<self>
+     */
+    public function scopeExcetoAppParceiro(Builder $query): Builder
+    {
+        return $query->where($query->qualifyColumn('pedido_origem'), '!=', PedidoOrigemEnum::APP_PARCEIRO->value);
+    }
+
+    /**
+     * Pedido de app de delivery ainda em INICIADO há mais de
+     * `minutos_alerta_aceite` do canal (D29). O tempo conta do `created_at`,
+     * que é a entrada do pedido no ERP: é a mesma referência do relógio de
+     * INICIADO no card (UrgenciaPedidoEnum::minutosNoStatus). Usado pelo beep
+     * repetido do Painel de Pedidos e pelo comando integracao:alertar-aceite.
+     *
+     * @return Builder<self>
+     */
+    public function scopeAppAguardandoAceiteAtrasado(Builder $query, ?CarbonInterface $agora = null): Builder
+    {
+        $criadoEm = $query->qualifyColumn('created_at');
+        $id = $query->qualifyColumn('id');
+        $referencia = ($agora ?? Carbon::now())->toDateTimeString();
+
+        return $query
+            ->where($query->qualifyColumn('pedido_origem'), PedidoOrigemEnum::APP_PARCEIRO->value)
+            ->where($query->qualifyColumn('pedido_status'), StatusPedidoEnum::INICIADO->value)
+            ->whereExists(fn (QueryBuilder $sub) => $sub->selectRaw('1')
+                ->from('pedidos_externos')
+                ->join('canais_integracao', 'canais_integracao.id', '=', 'pedidos_externos.canal_id')
+                ->whereColumn('pedidos_externos.pedido_id', $id)
+                ->whereRaw("{$criadoEm} < DATE_SUB(?, INTERVAL canais_integracao.minutos_alerta_aceite MINUTE)", [$referencia]));
     }
 
     /**

@@ -8,16 +8,21 @@ use App\Services\PromocaoRelampagoService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
+/**
+ * Limpa os rascunhos (INICIADO) esquecidos. Pedido de app de delivery
+ * parceiro fica de fora (D28): em INICIADO ele aguarda a loja aceitar ou
+ * recusar no painel, com motivo, e o app precisa saber o desfecho.
+ */
 class ZerarPedidosIniciados extends Command
 {
     protected $signature = 'pedidos:zerar-iniciados
                             {--confirmar : Executa sem pedir confirmação}';
 
-    protected $description = 'Cancela todos os pedidos com status INICIADO';
+    protected $description = 'Cancela os pedidos com status INICIADO (exceto os de app de delivery)';
 
     public function handle(): int
     {
-        $total = Pedido::where('pedido_status', 'INICIADO')->count();
+        $total = Pedido::where('pedido_status', 'INICIADO')->excetoAppParceiro()->count();
 
         if ($total === 0) {
             $this->info('Nenhum pedido com status INICIADO encontrado.');
@@ -33,7 +38,7 @@ class ZerarPedidosIniciados extends Command
             return self::FAILURE;
         }
 
-        $pedidos = Pedido::where('pedido_status', 'INICIADO')->get();
+        $pedidos = Pedido::where('pedido_status', 'INICIADO')->excetoAppParceiro()->get();
 
         DB::transaction(function () use ($pedidos) {
             $promocoes = app(PromocaoRelampagoService::class);

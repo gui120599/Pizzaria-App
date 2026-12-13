@@ -37,7 +37,7 @@ class PedidoController extends Controller
     {
         $pedidos = Pedido::all();
         $clientes = Cliente::all();
-        $opcoes_pagamento = OpcoesPagamento::all();
+        $opcoes_pagamento = OpcoesPagamento::recebidasNaLoja()->get();
         $opcoes_entregas = OpcoesEntregas::all();
         $tiposVenda = [ProdutoTipoEnum::PRODUZIDO->value, ProdutoTipoEnum::REVENDA->value];
 
@@ -102,7 +102,7 @@ class PedidoController extends Controller
         // return response()->json($pedidos);
 
         $clientes = Cliente::all();
-        $opcoes_pagamento = OpcoesPagamento::all();
+        $opcoes_pagamento = OpcoesPagamento::recebidasNaLoja()->get();
         $opcoes_entregas = OpcoesEntregas::all();
 
         return view('app.pedido.list', [
@@ -143,7 +143,7 @@ class PedidoController extends Controller
         ]);
         $clientes = Cliente::orderBy('cliente_nome')->get();
         $opcoes_entregas = OpcoesEntregas::orderBy('opcaoentrega_nome')->get();
-        $opcoes_pagamento = OpcoesPagamento::orderBy('opcaopag_nome')->get();
+        $opcoes_pagamento = OpcoesPagamento::recebidasNaLoja()->orderBy('opcaopag_nome')->get();
 
         return view('app.pedido.create', compact('pedido', 'clientes', 'opcoes_entregas', 'opcoes_pagamento'));
     }
@@ -176,6 +176,7 @@ class PedidoController extends Controller
     {
         $pedido = Pedido::findOrFail($request->input('pedido_id'));
         $this->authorize('update', $pedido);
+        $this->recusarPedidoDeApp($pedido);
         $clienteId = $this->resolverCliente($request);
 
         $itens = ItensPedido::where('item_pedido_pedido_id', $pedido->id)
@@ -234,10 +235,11 @@ class PedidoController extends Controller
         ])->findOrFail($id);
 
         $this->authorize('update', $pedido);
+        $this->recusarPedidoDeApp($pedido);
 
         $clientes = Cliente::orderBy('cliente_nome')->get();
         $opcoes_entregas = OpcoesEntregas::orderBy('opcaoentrega_nome')->get();
-        $opcoes_pagamento = OpcoesPagamento::orderBy('opcaopag_nome')->get();
+        $opcoes_pagamento = OpcoesPagamento::recebidasNaLoja()->orderBy('opcaopag_nome')->get();
 
         return view('app.pedido.edit', compact('pedido', 'clientes', 'opcoes_entregas', 'opcoes_pagamento'));
     }
@@ -246,6 +248,7 @@ class PedidoController extends Controller
     {
         $pedido = Pedido::findOrFail($id);
         $this->authorize('update', $pedido);
+        $this->recusarPedidoDeApp($pedido);
         $clienteId = $this->resolverCliente($request);
 
         $itens = ItensPedido::where('item_pedido_pedido_id', $id)
@@ -272,6 +275,15 @@ class PedidoController extends Controller
         ]);
 
         return redirect()->route('pedidos')->with('success', 'Pedido #'.$id.' atualizado com sucesso!');
+    }
+
+    /**
+     * Pedido de app de delivery parceiro não é editado pelas telas legadas
+     * (D21): itens, preço e status seguem o app e o painel de pedidos.
+     */
+    private function recusarPedidoDeApp(Pedido $pedido): void
+    {
+        abort_if($pedido->ehDeAppParceiro(), 403, $pedido->avisoEdicaoAppParceiro());
     }
 
     private function calcularFrete(?string $opcaoEntregaId, float $totalLiquido): float
@@ -319,6 +331,7 @@ class PedidoController extends Controller
     public function update(UpdatePedidoRequest $request, Pedido $pedido)
     {
         $this->authorize('update', $pedido);
+        $this->recusarPedidoDeApp($pedido);
 
         $pedido->update([
             'pedido_opcaoentrega_id' => $request->input('pedido_opcaoentrega_id'),
@@ -608,6 +621,7 @@ class PedidoController extends Controller
     {
         $pedido = $pedido->find($id);
         $this->authorize('update', $pedido);
+        $this->recusarPedidoDeApp($pedido);
         $pedido->update([
             'pedido_cliente_id' => $request->input('pedido_cliente_id'),
             'pedido_sessao_mesa_id' => $request->input('pedido_mesa_id'),
@@ -633,6 +647,7 @@ class PedidoController extends Controller
     {
         $pedido = $pedido->find($id);
         $this->authorize('update', $pedido);
+        $this->recusarPedidoDeApp($pedido);
         $pedido->update([
             'pedido_sessao_mesa_id' => $request->input('pedido_sessao_mesa_id'),
             'pedido_usuario_garcom_id' => $request->input('pedido_usuario_garcom_id'),

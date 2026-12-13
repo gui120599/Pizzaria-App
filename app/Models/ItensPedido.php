@@ -244,11 +244,20 @@ class ItensPedido extends Model
     /**
      * Recalcula e atribui (sem salvar) os campos de valor deste item a partir
      * do produto vinculado, da quantidade atual e dos adicionais persistidos.
+     *
+     * Item de pedido de app de delivery parceiro não muda (D21): o unitário,
+     * os adicionais e o desconto rateado são os que o app cobrou. Congela a
+     * linha inteira, e não só o preço como na promoção, porque refazer o
+     * desconto pelo unitário arredondado desviaria centavos do rateio.
      */
     public function recalcularValores(?float $valorAdicionais = null): static
     {
         $produto = $this->produto;
         if (! $produto) {
+            return $this;
+        }
+
+        if ($this->pedido?->ehDeAppParceiro()) {
             return $this;
         }
 

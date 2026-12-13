@@ -26,6 +26,8 @@ class CatalogoManuais
         'Instrucoes-Integracao-Stone.pdf' => ['titulo' => 'Integração Connect Stone', 'descricao' => 'Cobrança na maquininha, estorno, cancelamento e conferência.'],
         'Roteiro-Video-Demo-Stone.pdf' => ['titulo' => 'Roteiro do vídeo — Stone Connect', 'descricao' => 'Cenas e narração do vídeo de demonstração para a homologação Stone.'],
         'Roteiro-Testes-Homologacao-Stone.pdf' => ['titulo' => 'Roteiro de testes — Stone Connect', 'descricao' => 'Testes 001 a 006 da homologação Stone, com execução e campos de evidência.'],
+        'Roteiro-Homologacao-Apps-Delivery.pdf' => ['titulo' => 'Integração com apps de delivery — Roteiro de homologação (parceiros)', 'descricao' => 'Para a equipe técnica do app: ambiente de teste, os 12 passos do checklist, webhooks e virada para produção.'],
+        'Manual-Integracao-Apps-Gerencia.pdf' => ['titulo' => 'Integração com apps de delivery — Gerência', 'descricao' => 'Canal, produtos e preços, o pedido do app no painel, pausa, mensagens, homologação e fechamento de caixa.'],
     ];
 
     /**

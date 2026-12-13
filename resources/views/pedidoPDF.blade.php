@@ -22,10 +22,18 @@
     <div id="conteudo" class="p-1">
         <img src="{{ asset('img/Logo Pizzaria login.png') }}" alt="" class="w-28 mx-auto">
         <p class="text-center font-bold mb-2">Comanda de Pedido</p>
+        {{-- Pedido de app: sem opção de entrega (D16); a entrega é do app, então
+             nada de endereço nem QR de entregador, e o tipo não vira "S/OPE". --}}
         @php
-            $nomeOpcao      = $pedido->opcaoEntrega?->opcaoentrega_nome ?? '';
+            $ehApp          = $pedido->ehDeAppParceiro();
+            $nomeOpcao      = $ehApp ? '' : ($pedido->opcaoEntrega?->opcaoentrega_nome ?? '');
             $isEntrega      = str_contains(strtolower($nomeOpcao), 'entrega') || str_contains(strtolower($nomeOpcao), 'deliver');
             $isRetirada     = str_contains(strtolower($nomeOpcao), 'retirada');
+            $mostraTelefone = $isRetirada || $ehApp;
+            if ($ehApp) {
+                $nomeCanal = $pedido->pedidoExterno?->canal()->withTrashed()->value('nome');
+                $nomeOpcao = $pedido->rotuloEntrega().($nomeCanal ? " ({$nomeCanal})" : '');
+            }
             $abertura       = $pedido->pedido_datahora_abertura ?? $pedido->created_at;
         @endphp
         <div class="grid grid-cols-2 text-xs">
@@ -58,7 +66,7 @@
                 <div class="col-span-1 flex flex-col text-left">
                     <label class="text-lg">Nº Pedido</label>
                     <label>Cliente</label>
-                    @if ($isRetirada)
+                    @if ($mostraTelefone)
                         <label>Telefone</label>
                     @endif
                     <label>Atendente</label>
@@ -71,7 +79,7 @@
                 <div class="col-span-1 flex flex-col text-right font-bold">
                     <label class="text-lg">{{ $pedido->id }}</label>
                     <label class="truncate">{{ $pedido->cliente?->cliente_nome ?? 'Não informado' }}</label>
-                    @if ($isRetirada)
+                    @if ($mostraTelefone)
                         @php
                             $tel = preg_replace('/\D/', '', $pedido->cliente?->cliente_celular ?? '');
                             $telFormatado = match(strlen($tel)) {

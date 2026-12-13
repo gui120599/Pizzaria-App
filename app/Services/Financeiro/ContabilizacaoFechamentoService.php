@@ -17,6 +17,7 @@ use App\Models\Maquininha;
 use App\Models\MovimentacaoFinanceira;
 use App\Models\MovimentacoesSessaoCaixa;
 use App\Models\OpcoesPagamento;
+use App\Models\PedidoExterno;
 use App\Models\SessaoCaixa;
 use App\Models\User;
 use App\Services\FechamentoCaixaService;
@@ -219,7 +220,9 @@ class ContabilizacaoFechamentoService
      * Desfaz a contabilização da sessão: estorna e apaga os títulos, estorna
      * as transferências do fechamento (troco entre contas e recolhimento) e
      * limpa o recolhimento do fechamento. Bloqueia se algum recebível já foi
-     * liquidado ou conciliado: a liquidação é estornada antes.
+     * liquidado ou conciliado (a liquidação é estornada antes) e se algum
+     * pedido de app da sessão já está num repasse confirmado (o repasse tirou
+     * a venda da conta "A receber"; ele é estornado antes).
      *
      * @return int quantidade de títulos apagados
      *
@@ -232,6 +235,7 @@ class ContabilizacaoFechamentoService
         }
 
         return DB::transaction(function () use ($sessao, $motivo): int {
+            $this->bloquearComRepasseDeApp($sessao);
             $lancamentos = $this->titulosAtivos($sessao)->get();
 
             $liquidados = $lancamentos->filter(fn (Lancamento $lancamento): bool => $lancamento->maquininha_id !== null && $lancamento->pagamentos()->exists());
@@ -266,6 +270,34 @@ class ContabilizacaoFechamentoService
 
             return $lancamentos->count();
         });
+    }
+
+    /**
+     * Pedido de app da sessão em repasse confirmado: estornar a sessão
+     * devolveria a receita sem desfazer o repasse e deixaria a conta
+     * "A receber" do app negativa.
+     *
+     * @throws ValidationException
+     */
+    private function bloquearComRepasseDeApp(SessaoCaixa $sessao): void
+    {
+        $repasses = PedidoExterno::query()
+            ->whereNotNull('repasse_id')
+            ->whereHas('pedido.vendas', fn ($vendas) => $vendas->where('venda_sessao_caixa_id', $sessao->id))
+            ->distinct()
+            ->orderBy('repasse_id')
+            ->pluck('repasse_id')
+            ->map(fn (mixed $id): string => "#{$id}");
+
+        if ($repasses->isEmpty()) {
+            return;
+        }
+
+        throw ValidationException::withMessages([
+            'sessao' => $repasses->count() === 1
+                ? "Há pedidos de app desta sessão no repasse {$repasses->first()}, já confirmado: estorne antes o repasse {$repasses->first()} (Financeiro › Repasses dos apps)."
+                : "Há pedidos de app desta sessão nos repasses {$repasses->implode(', ')}, já confirmados: estorne antes esses repasses (Financeiro › Repasses dos apps).",
+        ]);
     }
 
     /**

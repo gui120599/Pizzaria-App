@@ -14,6 +14,21 @@
         @imprimir-rodadas-mesa.window="imprimirRodadas($event.detail.urls)"
         @imprimir-pedido.window="imprimirPedido($event.detail)"
     >
+        {{-- Apps de delivery pausados à mão (D39). O poll sem mudança não
+             re-renderiza, então o Alpine esconde o aviso quando a última
+             pausa vence. --}}
+        @if ($avisoApps = $this->avisoAppsPausados())
+            <div
+                wire:key="aviso-apps-pausados-{{ $avisoApps['ate_ms'] }}"
+                x-data="{ ate: {{ $avisoApps['ate_ms'] }}, agora: Date.now(), relogio: null, init() { this.relogio = setInterval(() => this.agora = Date.now(), 15000) }, destroy() { clearInterval(this.relogio) } }"
+                x-show="agora < ate"
+                class="mb-3 flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-800 ring-1 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-400 dark:ring-amber-500/30"
+            >
+                <x-heroicon-m-pause-circle class="h-4 w-4 shrink-0" />
+                {{ $avisoApps['texto'] }}
+            </div>
+        @endif
+
         {{-- Barra de filtros --}}
         <div class="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-gray-200 bg-white p-2.5 dark:border-white/10 dark:bg-gray-900">
             <input

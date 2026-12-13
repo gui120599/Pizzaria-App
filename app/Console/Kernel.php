@@ -172,6 +172,68 @@ class Kernel extends ConsoleKernel
             ->withoutOverlapping()
             ->onOneServer();
 
+        // Integração apps: avisa os gestores sobre pedido de app aguardando
+        // aceite além do limite do canal (uma vez por pedido). Sem este cron,
+        // fica só o beep repetido do Painel de Pedidos.
+        $schedule->command('integracao:alertar-aceite')
+            ->everyMinute()
+            ->withoutOverlapping()
+            ->onOneServer();
+
+        // Integração apps: tenta de novo a venda dos pedidos de app retirados
+        // sem venda (canal sem forma, erro). Não notifica: o aviso aos gestores
+        // sai uma vez no "Retirado" (PedidoExternoStatusObserver).
+        $schedule->command('integracao:finalizar-pedidos')
+            ->everyFiveMinutes()
+            ->withoutOverlapping()
+            ->onOneServer();
+
+        // Integração apps: envia os avisos (webhooks) pendentes e as
+        // retentativas (+1, +5, +15, +60 min). Sem este cron só sai a primeira
+        // tentativa, logo depois da resposta. Lote de 30 e parada em 40 s; o
+        // lock do withoutOverlapping expira em 5 min se o processo morrer.
+        $schedule->command('integracao:enviar-mensagens')
+            ->everyMinute()
+            ->withoutOverlapping(5)
+            ->onOneServer()
+            ->runInBackground();
+
+        // Integração apps: compara o catálogo e a situação da loja de cada
+        // canal com o último aviso e publica catalogo.atualizado e
+        // loja.aberta/loja.fechada quando mudou (D38). É também o que avisa a
+        // abertura e o fechamento pelo horário e o fim de uma pausa dos apps.
+        $schedule->command('integracao:avisar-mudancas')
+            ->everyMinute()
+            ->withoutOverlapping(5)
+            ->onOneServer()
+            ->runInBackground();
+
+        // Integração apps: avanço automático dos pedidos de teste (D47), um
+        // passo por minuto em cada pedido dos canais em modo teste com a
+        // simulação automática ligada. Só mexe em pedidos de teste.
+        $schedule->command('integracao:simular-pedidos-teste')
+            ->everyMinute()
+            ->withoutOverlapping(5)
+            ->onOneServer()
+            ->runInBackground();
+
+        // Integração apps: avisa os gestores dos canais com pedidos sem
+        // repasse há mais de 3 dias além da data prevista (Fase 5A, D61). Uma
+        // notificação por canal por dia; de manhã, para dar tempo de conferir
+        // o extrato do app.
+        $schedule->command('integracao:avisar-repasses-atrasados')
+            ->dailyAt('08:30')
+            ->withoutOverlapping()
+            ->onOneServer();
+
+        // Integração apps: retenção de integracao_mensagens (D44). Apaga com
+        // mais de 90 dias as saídas enviadas e as entradas recebidas ou
+        // rejeitadas; pendente e falhou ficam.
+        $schedule->command('integracao:limpar-mensagens')
+            ->dailyAt('04:30')
+            ->withoutOverlapping()
+            ->onOneServer();
+
         // Push do salão (PIZZARIA_PUSH_ATIVO): repete avisos pendentes, reenvia
         // falhas transitórias e limpa o histórico. Sem este cron o primeiro
         // aviso funciona, mas não há repetição nem reenvio.

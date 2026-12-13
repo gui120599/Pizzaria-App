@@ -252,7 +252,9 @@ class CardapioCheckoutController extends Controller
 
         $opcaoPagamentoId = $request->integer('opcao_pagamento_id') ?: null;
 
-        if ($opcaoPagamentoId && OpcoesPagamento::find($opcaoPagamentoId)?->ehCarteiraInfluenciador()) {
+        $opcaoPagamento = $opcaoPagamentoId ? OpcoesPagamento::find($opcaoPagamentoId) : null;
+
+        if ($opcaoPagamento?->ehCarteiraInfluenciador() || $opcaoPagamento?->ehForaDoCaixa()) {
             return response()->json(['message' => 'Forma de pagamento indisponível no cardápio.'], 422);
         }
 
