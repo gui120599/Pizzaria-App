@@ -28,12 +28,14 @@ use Filament\Pages\Page;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
 use RuntimeException;
 
 /**
  * Pedido "para viagem" atendido pelo garçom fora de mesa — retirada ou
- * entrega. Sem {pedido}: monta (cliente + itens no rascunho; na entrega,
+ * entrega. Sem {pedido}: monta (cliente + itens no rascunho desta tela, cujo
+ * id vai na URL como ?rascunho= para sobreviver ao recarregar; na entrega,
  * endereço, frete e forma combinada) e envia para a cozinha. Com {pedido}:
  * acompanha; na retirada, cobra na Stone e entrega ao cliente (a entrega é
  * cobrada pelo entregador).
@@ -55,6 +57,11 @@ class AtenderRetirada extends Page
     /** Pedido já enviado sendo acompanhado (null = montando uma nova). */
     public ?int $pedidoId = null;
 
+    /**
+     * Rascunho desta tela (fica na URL como ?rascunho=). Travado: o envio usa
+     * este id, e o navegador não pode trocar pelo rascunho de outra tela.
+     */
+    #[Locked]
     public int $rascunhoId = 0;
 
     public string $nome = '';
@@ -90,7 +97,7 @@ class AtenderRetirada extends Page
 
         if ($pedido === null || $pedido === '') {
             // Itens do carrinho chegam do seletor (layoutDesktop notifica no mount).
-            $this->rascunhoId = app(RetiradaService::class)->rascunho($this->usuario())->id;
+            $this->rascunhoId = app(RetiradaService::class)->rascunho($this->usuario(), request()->integer('rascunho') ?: null)->id;
             $this->opcaoRetiradaId = app(RetiradaService::class)->opcoesRetirada()->first()?->id;
 
             return;

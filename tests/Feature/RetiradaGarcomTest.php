@@ -27,6 +27,7 @@ use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
+use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
 use RuntimeException;
 use Spatie\Permission\Models\Permission;
@@ -89,16 +90,118 @@ class RetiradaGarcomTest extends TestCase
         return $rascunho->fresh();
     }
 
-    public function test_cada_garcom_tem_seu_rascunho_de_retirada(): void
+    public function test_cada_tela_monta_seu_rascunho_e_retoma_o_proprio_pelo_id(): void
     {
         $colega = User::factory()->garcom()->create(['name_first' => 'Bia']);
 
         $meu = $this->service->rascunho($this->garcom);
 
-        $this->assertSame($meu->id, $this->service->rascunho($this->garcom)->id);
-        $this->assertNotSame($meu->id, $this->service->rascunho($colega)->id);
+        $this->assertNotSame($meu->id, $this->service->rascunho($this->garcom)->id);
+        $this->assertSame($meu->id, $this->service->rascunho($this->garcom, $meu->id)->id);
+        $this->assertNotSame($meu->id, $this->service->rascunho($colega, $meu->id)->id);
         $this->assertNull($meu->pedido_sessao_mesa_id);
         $this->assertSame(PedidoOrigemEnum::GARCOM, $meu->pedido_origem);
+    }
+
+    public function test_mesmo_login_em_dois_aparelhos_envia_dois_pedidos_separados(): void
+    {
+        $this->actingAs($this->garcom);
+        $outro = Produto::create([
+            'produto_descricao' => 'Coca-Cola',
+            'produto_categoria_id' => $this->produto->produto_categoria_id,
+            'produto_tipo' => ProdutoTipoEnum::PRODUZIDO->value,
+            'produto_preco_venda' => 12.00,
+        ]);
+
+        $aparelhoA = Livewire::test(AtenderRetirada::class)->set('nome', 'Maria')->set('celular', '(64) 98888-7777');
+        $aparelhoB = Livewire::test(AtenderRetirada::class)->set('nome', 'Pedro')->set('celular', '(64) 97777-6666');
+        $pedidoA = Pedido::findOrFail($aparelhoA->get('rascunhoId'));
+        $pedidoB = Pedido::findOrFail($aparelhoB->get('rascunhoId'));
+        $this->item($pedidoA);
+        $this->item($pedidoB, 12.00)->update(['item_pedido_produto_id' => $outro->id]);
+
+        $aparelhoA->call('enviar');
+        $aparelhoB->call('enviar')->assertRedirect(AtenderRetirada::getUrl(['pedido' => $pedidoB->id]));
+
+        $this->assertNotSame($pedidoA->id, $pedidoB->id);
+        $this->assertSame('Maria', $pedidoA->fresh()->cliente->cliente_nome);
+        $this->assertSame('Pedro', $pedidoB->fresh()->cliente->cliente_nome);
+        $this->assertSame([$this->produto->id], $pedidoA->item_pedido_pedido_id()->pluck('item_pedido_produto_id')->all());
+        $this->assertSame([$outro->id], $pedidoB->item_pedido_pedido_id()->pluck('item_pedido_produto_id')->all());
+        $this->assertSame(StatusPedidoEnum::ABERTO->value, $pedidoB->fresh()->pedido_status);
+    }
+
+    public function test_tela_recarregada_volta_ao_rascunho_da_url(): void
+    {
+        $this->actingAs($this->garcom);
+        $rascunho = $this->service->rascunho($this->garcom);
+
+        Livewire::withQueryParams(['rascunho' => $rascunho->id])
+            ->test(AtenderRetirada::class)
+            ->assertSet('rascunhoId', $rascunho->id);
+    }
+
+    public function test_rascunho_de_outro_garcom_na_url_abre_um_novo(): void
+    {
+        $doColega = $this->service->rascunho(User::factory()->garcom()->create(['name_first' => 'Bia']));
+        $this->actingAs($this->garcom);
+
+        $tela = Livewire::withQueryParams(['rascunho' => $doColega->id])->test(AtenderRetirada::class);
+
+        $this->assertNotSame($doColega->id, $tela->get('rascunhoId'));
+        $this->assertSame($this->garcom->id, Pedido::findOrFail($tela->get('rascunhoId'))->pedido_usuario_garcom_id);
+    }
+
+    public function test_rascunho_id_da_tela_nao_aceita_troca_pelo_navegador(): void
+    {
+        $this->actingAs($this->garcom);
+
+        $this->expectException(CannotUpdateLockedPropertyException::class);
+
+        Livewire::test(AtenderRetirada::class)->set('rascunhoId', 999);
+    }
+
+    public function test_abrir_tela_descarta_so_rascunhos_vazios_de_turnos_anteriores(): void
+    {
+        $vazioAntigo = $this->service->rascunho($this->garcom);
+        $comItemAntigo = $this->service->rascunho($this->garcom);
+        $this->item($comItemAntigo);
+        Pedido::whereKey([$vazioAntigo->id, $comItemAntigo->id])->update(['created_at' => now()->subDays(2)]);
+        $vazioDoTurno = $this->service->rascunho($this->garcom);
+
+        $this->service->rascunho($this->garcom);
+
+        $this->assertSame(StatusPedidoEnum::CANCELADO->value, $vazioAntigo->fresh()->pedido_status);
+        $this->assertSame(StatusPedidoEnum::INICIADO->value, $comItemAntigo->fresh()->pedido_status);
+        $this->assertSame(StatusPedidoEnum::INICIADO->value, $vazioDoTurno->fresh()->pedido_status);
+    }
+
+    public function test_enviar_rascunho_descartado_avisa_em_vez_de_fingir_reenvio(): void
+    {
+        $rascunho = $this->service->rascunho($this->garcom);
+        $this->item($rascunho);
+        $rascunho->update(['pedido_status' => StatusPedidoEnum::CANCELADO->value]);
+
+        $this->expectExceptionMessage('descartado');
+        $this->service->enviar($rascunho, 'João Silva', '(64) 99999-1234');
+    }
+
+    public function test_aba_viagem_lista_so_os_meus_rascunhos_com_itens_para_continuar(): void
+    {
+        $comItem = $this->service->rascunho($this->garcom);
+        $this->item($comItem, 42.00);
+        $this->service->rascunho($this->garcom);
+        $this->item($this->service->rascunho(User::factory()->garcom()->create(['name_first' => 'Bia'])), 99.00);
+        $this->actingAs($this->garcom);
+
+        $this->assertSame([$comItem->id], $this->service->rascunhosEmMontagem($this->garcom)->pluck('id')->all());
+
+        Livewire::test(MapaMesas::class)
+            ->set('tipo', 'RETIRADA')
+            ->assertSee('Continuar montagem')
+            ->assertSee('R$ 42,00')
+            ->assertDontSee('R$ 99,00')
+            ->assertSeeHtml(e(AtenderRetirada::getUrl(['rascunho' => $comItem->id])));
     }
 
     public function test_envio_exige_nome_e_celular(): void

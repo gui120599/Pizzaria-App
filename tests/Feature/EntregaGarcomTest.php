@@ -175,7 +175,7 @@ class EntregaGarcomTest extends TestCase
         $this->actingAs($this->garcom);
         $rascunho = $this->rascunhoComItem();
 
-        Livewire::test(AtenderRetirada::class)
+        Livewire::withQueryParams(['rascunho' => $rascunho->id])->test(AtenderRetirada::class)
             ->call('usarTipo', 'entrega')
             ->call('onClienteAtualizado', $this->cliente())
             ->call('onEntregaPagamentoAtualizado', $this->entregaPagamento())

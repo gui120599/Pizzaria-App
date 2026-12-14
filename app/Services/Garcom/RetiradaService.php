@@ -2,6 +2,7 @@
 
 namespace App\Services\Garcom;
 
+use App\Enums\MotivoCancelamentoEnum;
 use App\Enums\PedidoOrigemEnum;
 use App\Enums\StatusPedidoEnum;
 use App\Models\Cliente;
@@ -18,6 +19,7 @@ use App\Services\PromocaoRelampagoService;
 use App\Support\JanelaOperacional;
 use App\Support\Telefone;
 use App\Support\TotaisPedido;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -26,10 +28,12 @@ use RuntimeException;
 /**
  * Retirada atendida pelo garçom fora de sessão de mesa (pedido para levar).
  *
- * Mesmo desenho da rodada de mesa (ver AtendimentoMesaService): o garçom
- * monta um rascunho INICIADO só dele, com os itens gravados pelo
- * PedidoProdutoSelector, e o envio o confirma para ABERTO — reenviar depois de
- * uma queda de rede vira no-op. Sem taxa de serviço.
+ * Parecido com a rodada de mesa (ver AtendimentoMesaService): o garçom monta
+ * um rascunho INICIADO, com os itens gravados pelo PedidoProdutoSelector, e o
+ * envio o confirma para ABERTO — reenviar depois de uma queda de rede vira
+ * no-op. Diferente da mesa, o rascunho é por tela (id na URL), não por
+ * garçom: o mesmo login em dois aparelhos não junta dois clientes num pedido.
+ * Sem taxa de serviço.
  */
 class RetiradaService
 {
@@ -38,21 +42,73 @@ class RetiradaService
         private ClienteResolverService $clientes,
     ) {}
 
-    /** Rascunho da próxima retirada deste garçom (cria se não houver). */
-    public function rascunho(User $garcom): Pedido
+    /**
+     * Rascunho de uma retirada sendo montada numa tela. O rascunho é da TELA,
+     * não do garçom: o mesmo login em dois aparelhos monta dois pedidos
+     * separados. $rascunhoId (vindo da URL da tela) retoma o rascunho depois
+     * de recarregar a página; sem ele — ou se não for mais um rascunho deste
+     * garçom — cria um novo.
+     */
+    public function rascunho(User $garcom, ?int $rascunhoId = null): Pedido
+    {
+        if ($rascunhoId && $existente = $this->rascunhosDoGarcom($garcom)->whereKey($rascunhoId)->first()) {
+            return $existente;
+        }
+
+        $this->descartarRascunhosVaziosAntigos($garcom);
+
+        return Pedido::create([
+            'pedido_status' => StatusPedidoEnum::INICIADO->value,
+            'pedido_origem' => PedidoOrigemEnum::GARCOM,
+            'pedido_usuario_garcom_id' => $garcom->id,
+        ]);
+    }
+
+    /**
+     * Rascunhos com itens que o garçom começou e não enviou — a aba Viagem
+     * mostra para retomar (aba fechada, troca de aparelho).
+     *
+     * @return Collection<int, Pedido>
+     */
+    public function rascunhosEmMontagem(User $garcom): Collection
+    {
+        return $this->rascunhosDoGarcom($garcom)
+            ->whereHas('item_pedido_pedido_id', fn ($q) => $q->where('item_pedido_status', 'INSERIDO'))
+            ->withCount(['item_pedido_pedido_id as itens_ativos' => fn ($q) => $q->where('item_pedido_status', 'INSERIDO')])
+            ->withSum(['item_pedido_pedido_id as valor_itens' => fn ($q) => $q->where('item_pedido_status', 'INSERIDO')], 'item_pedido_valor')
+            ->orderByDesc('id')
+            ->get();
+    }
+
+    /** @return Builder<Pedido> */
+    private function rascunhosDoGarcom(User $garcom): Builder
     {
         return Pedido::query()
             ->whereNull('pedido_sessao_mesa_id')
             ->where('pedido_origem', PedidoOrigemEnum::GARCOM->value)
             ->where('pedido_status', StatusPedidoEnum::INICIADO->value)
-            ->where('pedido_usuario_garcom_id', $garcom->id)
-            ->latest('id')
-            ->first()
-            ?? Pedido::create([
-                'pedido_status' => StatusPedidoEnum::INICIADO->value,
-                'pedido_origem' => PedidoOrigemEnum::GARCOM,
-                'pedido_usuario_garcom_id' => $garcom->id,
-            ]);
+            ->where('pedido_usuario_garcom_id', $garcom->id);
+    }
+
+    /**
+     * Cada tela nova abre um rascunho; os que ficaram sem nenhum item em
+     * turnos anteriores são cancelados para não acumular. Os do turno atual
+     * ficam: podem estar abertos em outro aparelho.
+     */
+    private function descartarRascunhosVaziosAntigos(User $garcom): void
+    {
+        [$inicioTurno] = JanelaOperacional::atual();
+
+        $this->rascunhosDoGarcom($garcom)
+            ->where('created_at', '<', $inicioTurno)
+            ->doesntHave('item_pedido_pedido_id')
+            ->get()
+            ->each(fn (Pedido $rascunho) => $rascunho->fill([
+                'pedido_status' => StatusPedidoEnum::CANCELADO->value,
+                'pedido_motivo_cancelamento' => MotivoCancelamentoEnum::OUTRO->value,
+                'pedido_motivo_cancelamento_observacao' => 'Rascunho de retirada vazio descartado.',
+                'pedido_datahora_cancelado' => Carbon::now(),
+            ])->save());
     }
 
     /**
@@ -93,7 +149,7 @@ class RetiradaService
             $pedido = Pedido::whereKey($rascunho->getKey())->lockForUpdate()->firstOrFail();
 
             if ($pedido->pedido_status !== StatusPedidoEnum::INICIADO->value) {
-                return false;
+                return $this->jaEnviado($pedido);
             }
 
             $itens = $pedido->item_pedido_pedido_id()->where('item_pedido_status', 'INSERIDO')->get();
@@ -140,7 +196,21 @@ class RetiradaService
         });
     }
 
-    /** Cliente escolhido na busca da tela (não avulso), se ainda existir. */
+    /**
+     * Rascunho que saiu de INICIADO: enviado antes (reenvio = no-op, false)
+     * ou descartado — aí não há pedido para acompanhar.
+     *
+     * @throws RuntimeException
+     */
+    private function jaEnviado(Pedido $pedido): bool
+    {
+        if ($pedido->pedido_status === StatusPedidoEnum::CANCELADO->value && $pedido->pedido_datahora_abertura === null) {
+            throw new RuntimeException('Este rascunho foi descartado. Abra uma nova retirada.');
+        }
+
+        return false;
+    }
+
     /**
      * O rascunho ganhou a Promoção Combo sem opção de entrega: com a opção
      * escolhida, o combo restrito a outras opções cai e o total acompanha.
@@ -154,6 +224,7 @@ class RetiradaService
         return $pedido->item_pedido_pedido_id()->where('item_pedido_status', 'INSERIDO')->get();
     }
 
+    /** Cliente escolhido na busca da tela (não avulso), se ainda existir. */
     private function clienteEscolhido(?int $clienteId): ?Cliente
     {
         return $clienteId ? Cliente::naoAvulsos()->find($clienteId) : null;
@@ -226,7 +297,7 @@ class RetiradaService
             $pedido = Pedido::whereKey($rascunho->getKey())->lockForUpdate()->firstOrFail();
 
             if ($pedido->pedido_status !== StatusPedidoEnum::INICIADO->value) {
-                return false;
+                return $this->jaEnviado($pedido);
             }
 
             $itens = $pedido->item_pedido_pedido_id()->where('item_pedido_status', 'INSERIDO')->get();

@@ -40,6 +40,27 @@
                 + Retirada ou entrega
             </a>
 
+            @if (($emMontagem = $this->rascunhosEmMontagem())->isNotEmpty())
+                <div class="space-y-2">
+                    <p class="text-sm font-semibold text-gray-700 dark:text-gray-300">Em montagem (não enviadas)</p>
+                    <div class="space-y-3 md:grid md:grid-cols-2 md:gap-3 md:space-y-0 xl:grid-cols-3">
+                        @foreach ($emMontagem as $rascunho)
+                            <a href="{{ \App\Filament\Garcom\Pages\AtenderRetirada::getUrl(['rascunho' => $rascunho->id]) }}" wire:navigate
+                               wire:key="rascunho-retirada-{{ $rascunho->id }}"
+                               class="flex items-center gap-3 rounded-2xl border-2 border-dashed border-gray-300 p-4 transition active:scale-[.98] dark:border-white/10">
+                                <div class="min-w-0 flex-1">
+                                    <p class="text-base font-bold">Continuar montagem</p>
+                                    <p class="text-xs text-gray-500 dark:text-gray-400">
+                                        {{ $rascunho->itens_ativos }} {{ $rascunho->itens_ativos === 1 ? 'item' : 'itens' }} · começada {{ $rascunho->created_at?->diffForHumans() }}
+                                    </p>
+                                </div>
+                                <p class="text-sm font-semibold">R$ {{ number_format((float) $rascunho->valor_itens, 2, ',', '.') }}</p>
+                            </a>
+                        @endforeach
+                    </div>
+                </div>
+            @endif
+
             <div class="space-y-3 md:grid md:grid-cols-2 md:gap-3 md:space-y-0 xl:grid-cols-3">
                 @forelse ($this->retiradas() as $retirada)
                     @php
