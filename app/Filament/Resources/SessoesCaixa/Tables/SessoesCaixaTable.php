@@ -6,6 +6,7 @@ use App\Enums\StatusSessaoCaixa;
 use App\Filament\Resources\SessoesCaixa\Support\FinalizarSessaoCaixaAction;
 use App\Filament\Resources\SessoesCaixa\Support\RegistrarSaidaCaixaAction;
 use App\Filament\Resources\SessoesCaixa\Support\RegistrarSuprimentoCaixaAction;
+use App\Filament\Resources\SessoesCaixa\Support\VincularVendasSemSessaoAction;
 use App\Models\SessaoCaixa;
 use Filament\Actions\Action;
 use Filament\Actions\DeleteAction;
@@ -59,6 +60,7 @@ class SessoesCaixaTable
                     ->relationship('caixa', 'caixa_nome'),
             ])
             ->recordActions([
+                VincularVendasSemSessaoAction::make(),
                 RegistrarSaidaCaixaAction::make(),
                 RegistrarSuprimentoCaixaAction::make(),
                 FinalizarSessaoCaixaAction::make(),

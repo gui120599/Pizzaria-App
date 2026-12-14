@@ -4,6 +4,7 @@ namespace App\Filament\Resources\SessoesCaixa\Pages;
 
 use App\Exceptions\FinanceiroException;
 use App\Filament\Resources\SessoesCaixa\SessaoCaixaResource;
+use App\Filament\Resources\SessoesCaixa\Support\VincularVendasSemSessaoAction;
 use App\Models\SessaoCaixa;
 use App\Services\SessaoCaixaService;
 use Filament\Notifications\Notification;
@@ -50,5 +51,33 @@ class CreateSessaoCaixa extends CreateRecord
         } catch (FinanceiroException $e) {
             Notification::make()->title('Troco inicial não lançado no Caixa PDV')->body($e->getMessage())->warning()->persistent()->send();
         }
+    }
+
+    /**
+     * Com vendas recebidas sem sessão (ver VincularVendasSemSessaoAction), já
+     * abre o modal de vínculo — mesmo comportamento do Blade legado após abrir
+     * o caixa. Vai para a edição quando o usuário pode editar; senão, para a
+     * lista, abrindo a ação na linha da sessão recém-criada.
+     */
+    protected function getRedirectUrl(): string
+    {
+        /** @var SessaoCaixa $record */
+        $record = $this->getRecord();
+
+        if (! VincularVendasSemSessaoAction::deveExibir($record)) {
+            return parent::getRedirectUrl();
+        }
+
+        if (SessaoCaixaResource::canEdit($record)) {
+            return SessaoCaixaResource::getUrl('edit', [
+                'record' => $record,
+                'action' => VincularVendasSemSessaoAction::NAME,
+            ]);
+        }
+
+        return SessaoCaixaResource::getUrl('index', [
+            'tableAction' => VincularVendasSemSessaoAction::NAME,
+            'tableActionRecord' => $record->getKey(),
+        ]);
     }
 }
