@@ -1683,6 +1683,7 @@ class ComposerStaticInit5ab1db59f69ab376e1219686675b6f06
         'App\\Filament\\Resources\\SessoesCaixa\\Support\\FinalizarSessaoCaixaAction' => __DIR__ . '/../..' . '/app/Filament/Resources/SessoesCaixa/Support/FinalizarSessaoCaixaAction.php',
         'App\\Filament\\Resources\\SessoesCaixa\\Support\\RegistrarSaidaCaixaAction' => __DIR__ . '/../..' . '/app/Filament/Resources/SessoesCaixa/Support/RegistrarSaidaCaixaAction.php',
         'App\\Filament\\Resources\\SessoesCaixa\\Support\\RegistrarSuprimentoCaixaAction' => __DIR__ . '/../..' . '/app/Filament/Resources/SessoesCaixa/Support/RegistrarSuprimentoCaixaAction.php',
+        'App\\Filament\\Resources\\SessoesCaixa\\Support\\VincularVendasSemSessaoAction' => __DIR__ . '/../..' . '/app/Filament/Resources/SessoesCaixa/Support/VincularVendasSemSessaoAction.php',
         'App\\Filament\\Resources\\SessoesCaixa\\Tables\\SessoesCaixaTable' => __DIR__ . '/../..' . '/app/Filament/Resources/SessoesCaixa/Tables/SessoesCaixaTable.php',
         'App\\Filament\\Resources\\SessoesMesa\\Pages\\CreateSessaoMesa' => __DIR__ . '/../..' . '/app/Filament/Resources/SessoesMesa/Pages/CreateSessaoMesa.php',
         'App\\Filament\\Resources\\SessoesMesa\\Pages\\EditSessaoMesa' => __DIR__ . '/../..' . '/app/Filament/Resources/SessoesMesa/Pages/EditSessaoMesa.php',

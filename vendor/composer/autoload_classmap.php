@@ -685,6 +685,7 @@ return array(
     'App\\Filament\\Resources\\SessoesCaixa\\Support\\FinalizarSessaoCaixaAction' => $baseDir . '/app/Filament/Resources/SessoesCaixa/Support/FinalizarSessaoCaixaAction.php',
     'App\\Filament\\Resources\\SessoesCaixa\\Support\\RegistrarSaidaCaixaAction' => $baseDir . '/app/Filament/Resources/SessoesCaixa/Support/RegistrarSaidaCaixaAction.php',
     'App\\Filament\\Resources\\SessoesCaixa\\Support\\RegistrarSuprimentoCaixaAction' => $baseDir . '/app/Filament/Resources/SessoesCaixa/Support/RegistrarSuprimentoCaixaAction.php',
+    'App\\Filament\\Resources\\SessoesCaixa\\Support\\VincularVendasSemSessaoAction' => $baseDir . '/app/Filament/Resources/SessoesCaixa/Support/VincularVendasSemSessaoAction.php',
     'App\\Filament\\Resources\\SessoesCaixa\\Tables\\SessoesCaixaTable' => $baseDir . '/app/Filament/Resources/SessoesCaixa/Tables/SessoesCaixaTable.php',
     'App\\Filament\\Resources\\SessoesMesa\\Pages\\CreateSessaoMesa' => $baseDir . '/app/Filament/Resources/SessoesMesa/Pages/CreateSessaoMesa.php',
     'App\\Filament\\Resources\\SessoesMesa\\Pages\\EditSessaoMesa' => $baseDir . '/app/Filament/Resources/SessoesMesa/Pages/EditSessaoMesa.php',
