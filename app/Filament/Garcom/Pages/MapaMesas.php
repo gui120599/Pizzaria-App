@@ -104,6 +104,17 @@ class MapaMesas extends Page
         return app(RetiradaService::class)->pedidosViagemDoTurno();
     }
 
+    /**
+     * Retiradas/entregas que este garçom começou a montar e não enviou —
+     * para retomar depois de fechar a tela ou trocar de aparelho.
+     *
+     * @return Collection<int, Pedido>
+     */
+    public function rascunhosEmMontagem(): Collection
+    {
+        return app(RetiradaService::class)->rascunhosEmMontagem(Auth::user());
+    }
+
     /** Chamado pelo wire:poll: avisa rodadas que ficaram prontas desde o último ciclo. */
     public function verificarProntas(): void
     {

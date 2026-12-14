@@ -54,13 +54,14 @@
             </p>
         </div>
 
-        <div class="mb-6 grid grid-cols-4 gap-3">
-            @foreach ([
+        <div @class(['mb-6 grid gap-3', 'grid-cols-5' => $totaisHaver, 'grid-cols-4' => ! $totaisHaver])>
+            @foreach (array_filter([
                 ['Saldo anterior', $totais['saldo_anterior']],
                 ['Compras a prazo', $totais['debitos']],
                 ['Pagamentos', $totais['creditos']],
                 ['Saldo no fim do período', $totais['saldo_final']],
-            ] as [$rotulo, $valor])
+                $totaisHaver ? ['Crédito EM HAVER', $totaisHaver['saldo_final']] : null,
+            ]) as [$rotulo, $valor])
                 <div class="card border border-gray-300 rounded-md p-3">
                     <p class="text-[10px] uppercase text-gray-500">{{ $rotulo }}</p>
                     <p class="text-base font-bold">{{ $brl($valor) }}</p>
@@ -111,6 +112,52 @@
                 </tr>
             </tbody>
         </table>
+
+        @if ($totaisHaver)
+            <h3 class="mt-6 mb-1 text-sm font-bold">Crédito EM HAVER</h3>
+            <p class="mb-2 text-gray-500">Dinheiro que o cliente já deixou com a casa para consumir depois. Saldo à parte: não abate o fiado.</p>
+            <table class="w-full border-collapse">
+                <thead>
+                    <tr class="bg-gray-100">
+                        <th class="border p-1 text-left w-28">Data</th>
+                        <th class="border p-1 text-left">Movimento</th>
+                        <th class="border p-1 text-right w-24">Entrada</th>
+                        <th class="border p-1 text-right w-24">Uso</th>
+                        <th class="border p-1 text-right w-24">Saldo</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr class="bg-gray-50">
+                        <td class="border p-1 text-gray-600" colspan="4">Saldo anterior</td>
+                        <td class="border p-1 text-right font-semibold">{{ $brl($totaisHaver['saldo_anterior']) }}</td>
+                    </tr>
+                    @forelse ($movimentosHaver as $movimento)
+                        <tr>
+                            <td class="border p-1 whitespace-nowrap">{{ $movimento['data']->format('d/m/Y H:i') }}</td>
+                            <td class="border p-1">
+                                <span class="font-semibold">{{ $movimento['descricao'] }}</span>
+                                @if ($movimento['detalhe'])
+                                    <span class="text-gray-600">· {{ $movimento['detalhe'] }}</span>
+                                @endif
+                            </td>
+                            <td class="border p-1 text-right">{{ $movimento['valor'] > 0 ? $brl($movimento['valor']) : '' }}</td>
+                            <td class="border p-1 text-right">{{ $movimento['valor'] < 0 ? $brl(-$movimento['valor']) : '' }}</td>
+                            <td class="border p-1 text-right font-semibold">{{ $brl($movimento['saldo']) }}</td>
+                        </tr>
+                    @empty
+                        <tr>
+                            <td class="border p-4 text-center italic" colspan="5">Nenhum movimento EM HAVER no período.</td>
+                        </tr>
+                    @endforelse
+                    <tr class="bg-gray-100 font-bold">
+                        <td class="border p-1" colspan="2">Totais do período</td>
+                        <td class="border p-1 text-right">{{ $brl($totaisHaver['creditos']) }}</td>
+                        <td class="border p-1 text-right">{{ $brl($totaisHaver['debitos']) }}</td>
+                        <td class="border p-1 text-right">{{ $brl($totaisHaver['saldo_final']) }}</td>
+                    </tr>
+                </tbody>
+            </table>
+        @endif
 
         <p class="mt-4 text-[10px] text-gray-500">
             Compra a prazo = título a receber do cliente (venda fiado ou lançado no Financeiro), na data da venda. Pagamento = recebimento registrado no título. Títulos cancelados e pagamentos estornados não aparecem.

@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Enums\StatusLancamento;
 use App\Models\Cliente;
+use App\Models\ClienteHaverMovimento;
 use App\Models\Lancamento;
 use App\Models\LancamentoPagamento;
 use App\Models\Pedido;
@@ -18,12 +19,18 @@ use Illuminate\Support\Collection;
  * Título cancelado fica de fora; pagamento estornado é apagado e some daqui.
  * O saldo final bate com Cliente::saldoDevedor().
  *
+ * O crédito EM HAVER (pré-pago) vem numa seção à parte, com saldo próprio.
+ *
  * @phpstan-type Movimento array{data: Carbon, tipo: 'debito'|'credito', descricao: string, detalhe: ?string, debito: float, credito: float, saldo: float, lancamento: Lancamento}
+ * @phpstan-type MovimentoHaver array{data: Carbon, descricao: string, detalhe: ?string, valor: float, saldo: float}
  */
 class ExtratoClienteService
 {
     /** @var Collection<int, Movimento>|null */
     private ?Collection $todos = null;
+
+    /** @var Collection<int, MovimentoHaver>|null */
+    private ?Collection $todosHaver = null;
 
     public function __construct(
         private readonly Cliente $cliente,
@@ -142,6 +149,80 @@ class ExtratoClienteService
             'credito' => round((float) $pagamento->valor, 2),
             'lancamento' => $lancamento,
         ];
+    }
+
+    /** Cliente com algum movimento EM HAVER, em qualquer data (sem isso, a seção nem aparece). */
+    public function temHaver(): bool
+    {
+        return $this->todosHaver()->isNotEmpty();
+    }
+
+    /**
+     * Movimentos EM HAVER (crédito pré-pago) do período, com o saldo acumulado.
+     * É um saldo à parte, a favor do cliente: não abate o fiado.
+     *
+     * @return Collection<int, MovimentoHaver>
+     */
+    public function movimentosHaver(): Collection
+    {
+        return $this->todosHaver()
+            ->filter(fn (array $movimento): bool => $movimento['data']->between($this->inicio(), $this->fim()))
+            ->values();
+    }
+
+    /**
+     * @return array{saldo_anterior: float, creditos: float, debitos: float, saldo_final: float}
+     */
+    public function totaisHaver(): array
+    {
+        $movimentos = $this->movimentosHaver();
+        $saldoAnterior = round((float) ($this->todosHaver()->filter(fn (array $movimento): bool => $movimento['data']->lt($this->inicio()))->last()['saldo'] ?? 0), 2);
+        $creditos = round($movimentos->where('valor', '>', 0)->sum('valor'), 2);
+        $debitos = round(-$movimentos->where('valor', '<', 0)->sum('valor'), 2);
+
+        return [
+            'saldo_anterior' => $saldoAnterior,
+            'creditos' => $creditos,
+            'debitos' => $debitos,
+            'saldo_final' => round($saldoAnterior + $creditos - $debitos, 2),
+        ];
+    }
+
+    /**
+     * Extrato append-only do haver (ClienteHaverMovimento): saldo = soma dos
+     * movimentos, na ordem em que foram gravados.
+     *
+     * @return Collection<int, MovimentoHaver>
+     */
+    private function todosHaver(): Collection
+    {
+        if ($this->todosHaver !== null) {
+            return $this->todosHaver;
+        }
+
+        $saldo = 0.0;
+
+        return $this->todosHaver = ClienteHaverMovimento::where('chm_cliente_id', $this->cliente->getKey())
+            ->with('opcaoPagamento')
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->get()
+            ->map(function (ClienteHaverMovimento $movimento) use (&$saldo): array {
+                $valor = round((float) $movimento->chm_valor, 2);
+                $saldo = round($saldo + $valor, 2);
+
+                return [
+                    'data' => Carbon::parse($movimento->created_at),
+                    'descricao' => $movimento->chm_tipo->getLabel(),
+                    'detalhe' => collect([
+                        $movimento->chm_venda_id ? "Venda #{$movimento->chm_venda_id}" : null,
+                        $movimento->opcaoPagamento?->opcaopag_nome,
+                        $movimento->chm_observacao,
+                    ])->filter()->implode(' · ') ?: null,
+                    'valor' => $valor,
+                    'saldo' => $saldo,
+                ];
+            });
     }
 
     /** "01/09/2026 a 03/12/2026", para o cabeçalho da impressão. */
