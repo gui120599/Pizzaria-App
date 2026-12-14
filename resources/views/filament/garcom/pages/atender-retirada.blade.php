@@ -12,8 +12,8 @@
            class="inline-block text-sm font-semibold text-primary-600 dark:text-primary-400">&larr; Viagem</a>
 
         @if (! $pedidoId)
-            {{-- O rascunho é desta tela: o id na URL faz o recarregar voltar a
-                 ele, e outro aparelho com o mesmo login monta o seu. --}}
+            {{-- O rascunho é deste aparelho: o id na URL faz o recarregar voltar
+                 a ele, e outro aparelho com o mesmo login monta o seu. --}}
             <div x-data x-init="history.replaceState(history.state, '', @js(\App\Filament\Garcom\Pages\AtenderRetirada::getUrl(['rascunho' => $rascunhoId])))"
                  wire:key="url-rascunho-{{ $rascunhoId }}" class="hidden"></div>
 

@@ -17,6 +17,10 @@
         @endphp
 
         <div wire:poll.{{ (int) config('pizzaria.salao.polling_mesa_segundos') }}s="atualizar" class="w-full space-y-4">
+            {{-- A rodada é deste aparelho: o id na URL (?rodada=) faz o recarregar
+                 voltar a ela; outro aparelho com o mesmo login monta a sua. --}}
+            <div x-data x-init="const url = new URL(window.location.href); url.searchParams.set('rodada', {{ (int) $rascunhoId }}); history.replaceState(history.state, '', url)"
+                 wire:key="url-rodada-{{ $rascunhoId }}" class="hidden"></div>
             @include('filament.garcom.partials.sem-conexao')
             @include('filament.garcom.partials.alerta-pronto')
             @include('filament.garcom.partials.mesa-qr')

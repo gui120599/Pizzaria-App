@@ -34,8 +34,8 @@ use RuntimeException;
 
 /**
  * Pedido "para viagem" atendido pelo garçom fora de mesa — retirada ou
- * entrega. Sem {pedido}: monta (cliente + itens no rascunho desta tela, cujo
- * id vai na URL como ?rascunho= para sobreviver ao recarregar; na entrega,
+ * entrega. Sem {pedido}: monta (cliente + itens no rascunho deste aparelho,
+ * guardado na sessão do navegador e na URL como ?rascunho=; na entrega,
  * endereço, frete e forma combinada) e envia para a cozinha. Com {pedido}:
  * acompanha; na retirada, cobra na Stone e entrega ao cliente (a entrega é
  * cobrada pelo entregador).
@@ -58,8 +58,8 @@ class AtenderRetirada extends Page
     public ?int $pedidoId = null;
 
     /**
-     * Rascunho desta tela (fica na URL como ?rascunho=). Travado: o envio usa
-     * este id, e o navegador não pode trocar pelo rascunho de outra tela.
+     * Rascunho deste aparelho (na sessão do navegador e na URL como
+     * ?rascunho=). Travado: o envio usa este id.
      */
     #[Locked]
     public int $rascunhoId = 0;
@@ -97,7 +97,11 @@ class AtenderRetirada extends Page
 
         if ($pedido === null || $pedido === '') {
             // Itens do carrinho chegam do seletor (layoutDesktop notifica no mount).
-            $this->rascunhoId = app(RetiradaService::class)->rascunho($this->usuario(), request()->integer('rascunho') ?: null)->id;
+            // Rascunho deste aparelho na sessão do navegador: "Nova retirada" volta a ele enquanto não for enviado.
+            $chave = "garcom.rascunho_retirada.{$this->usuario()->id}";
+            $guardado = request()->integer('rascunho') ?: (int) session($chave);
+            $this->rascunhoId = app(RetiradaService::class)->rascunho($this->usuario(), $guardado ?: null)->id;
+            session()->put($chave, $this->rascunhoId);
             $this->opcaoRetiradaId = app(RetiradaService::class)->opcoesRetirada()->first()?->id;
 
             return;

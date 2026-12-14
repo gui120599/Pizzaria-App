@@ -109,16 +109,16 @@ class AtendimentoMesaServiceTest extends TestCase
         $this->assertSame(1, SessaoMesa::where('sessao_mesa_mesa_id', $this->mesa->id)->count());
     }
 
-    public function test_cada_garcom_tem_seu_proprio_rascunho_na_mesma_mesa(): void
+    public function test_rascunho_e_por_aparelho_e_so_retoma_o_proprio(): void
     {
         $sessao = $this->abrirSessao();
         $colega = User::factory()->garcom()->create(['name_first' => 'Colega']);
 
         $meu = $this->service->rascunho($sessao, $this->garcom);
-        $doColega = $this->service->rascunho($sessao, $colega);
 
-        $this->assertNotSame($meu->id, $doColega->id);
-        $this->assertSame($meu->id, $this->service->rascunho($sessao, $this->garcom)->id);
+        $this->assertNotSame($meu->id, $this->service->rascunho($sessao, $this->garcom)->id);
+        $this->assertSame($meu->id, $this->service->rascunho($sessao, $this->garcom, $meu->id)->id);
+        $this->assertNotSame($meu->id, $this->service->rascunho($sessao, $colega, $meu->id)->id);
     }
 
     public function test_enviar_rodada_abre_o_pedido_com_totais_e_reenvio_e_inofensivo(): void

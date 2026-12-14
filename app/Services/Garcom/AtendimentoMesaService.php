@@ -22,7 +22,9 @@ use App\Services\PromocaoRelampagoService;
 use App\Services\SessaoMesaService;
 use App\Support\TotaisPedido;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use RuntimeException;
@@ -31,9 +33,11 @@ use RuntimeException;
  * Operações do Painel do Garçom sobre uma conta de mesa/comanda.
  *
  * Cada envio para a cozinha ("rodada") é um Pedido próprio: o garçom monta um
- * rascunho INICIADO (só dele, nesta sessão) e o envio o confirma para ABERTO.
- * Como o rascunho já está gravado, reenviar depois de uma queda de rede é
- * inofensivo — a segunda confirmação encontra o pedido já ABERTO e vira no-op.
+ * rascunho INICIADO e o envio o confirma para ABERTO. Como o rascunho já está
+ * gravado, reenviar depois de uma queda de rede é inofensivo — a segunda
+ * confirmação encontra o pedido já ABERTO e vira no-op. O rascunho é do
+ * aparelho, não do garçom: quem chama guarda o id (AtenderMesa usa a sessão do
+ * navegador e a URL), e o mesmo login em dois aparelhos monta duas rodadas.
  */
 class AtendimentoMesaService
 {
@@ -43,26 +47,55 @@ class AtendimentoMesaService
         private AutorizacaoGerenteService $autorizacoes,
     ) {}
 
-    /** Rascunho da próxima rodada deste garçom nesta sessão (cria se não houver). */
-    public function rascunho(SessaoMesa $sessao, User $garcom): Pedido
+    /**
+     * Rascunho da rodada sendo montada num aparelho. $rascunhoId (guardado
+     * pelo aparelho) retoma a rodada dele; sem ele — ou se não for mais um
+     * rascunho deste garçom nesta conta — cria um novo.
+     */
+    public function rascunho(SessaoMesa $sessao, User $garcom, ?int $rascunhoId = null): Pedido
     {
         $this->garantirSessaoAberta($sessao);
 
+        if ($rascunhoId && $existente = $this->rascunhosDoGarcom($sessao, $garcom)->whereKey($rascunhoId)->first()) {
+            return $existente;
+        }
+
+        return Pedido::create([
+            'pedido_status' => StatusPedidoEnum::INICIADO->value,
+            'pedido_origem' => PedidoOrigemEnum::MESA,
+            'pedido_sessao_mesa_id' => $sessao->id,
+            'pedido_usuario_garcom_id' => $garcom->id,
+        ]);
+    }
+
+    /**
+     * Rodadas com itens que o garçom montou nesta conta e não enviou, fora a
+     * do aparelho atual — para continuar uma montada em outro aparelho ou
+     * antes de sair do login.
+     *
+     * @return Collection<int, Pedido>
+     */
+    public function rodadasEmMontagem(SessaoMesa $sessao, User $garcom, int $exceto): Collection
+    {
+        return $this->rascunhosDoGarcom($sessao, $garcom)
+            ->whereKeyNot($exceto)
+            ->whereHas('item_pedido_pedido_id', fn ($q) => $q->where('item_pedido_status', 'INSERIDO'))
+            ->withCount(['item_pedido_pedido_id as itens_ativos' => fn ($q) => $q->where('item_pedido_status', 'INSERIDO')])
+            ->withSum(['item_pedido_pedido_id as valor_itens' => fn ($q) => $q->where('item_pedido_status', 'INSERIDO')], 'item_pedido_valor')
+            ->orderByDesc('id')
+            ->get();
+    }
+
+    /** @return Builder<Pedido> */
+    private function rascunhosDoGarcom(SessaoMesa $sessao, User $garcom): Builder
+    {
         return Pedido::query()
             ->where('pedido_sessao_mesa_id', $sessao->id)
             ->where('pedido_status', StatusPedidoEnum::INICIADO->value)
             ->where('pedido_usuario_garcom_id', $garcom->id)
             // Pedido do QR esperando aprovação também é INICIADO e leva o
             // garçom da mesa — não é o rascunho dele.
-            ->whereNull('pedido_mesa_participante_id')
-            ->latest('id')
-            ->first()
-            ?? Pedido::create([
-                'pedido_status' => StatusPedidoEnum::INICIADO->value,
-                'pedido_origem' => PedidoOrigemEnum::MESA,
-                'pedido_sessao_mesa_id' => $sessao->id,
-                'pedido_usuario_garcom_id' => $garcom->id,
-            ]);
+            ->whereNull('pedido_mesa_participante_id');
     }
 
     /**

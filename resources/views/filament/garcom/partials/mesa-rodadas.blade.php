@@ -11,6 +11,22 @@
         </button>
     @endif
 
+    @foreach ($this->rodadasEmMontagem() as $montagem)
+        <div wire:key="rodada-montagem-{{ $montagem->id }}"
+             class="flex items-center gap-3 rounded-2xl border-2 border-dashed border-gray-300 p-4 dark:border-white/10">
+            <div class="min-w-0 flex-1">
+                <p class="font-semibold text-gray-900 dark:text-white">Rodada montada e não enviada</p>
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                    {{ $montagem->itens_ativos }} {{ $montagem->itens_ativos === 1 ? 'item' : 'itens' }} · R$ {{ number_format((float) $montagem->valor_itens, 2, ',', '.') }} · em outro aparelho ou login anterior
+                </p>
+            </div>
+            <button type="button" wire:click="continuarRodada({{ $montagem->id }})"
+                    class="rounded-xl px-3 py-2 text-sm font-semibold text-primary-600 ring-1 ring-primary-200 active:scale-[.98] dark:text-primary-400 dark:ring-primary-500/30">
+                Continuar aqui
+            </button>
+        </div>
+    @endforeach
+
     @forelse ($this->rodadas() as $rodada)
         @php $statusRodada = \App\Enums\StatusPedidoEnum::tryFrom($rodada->pedido_status); @endphp
         <div wire:key="rodada-{{ $rodada->id }}"

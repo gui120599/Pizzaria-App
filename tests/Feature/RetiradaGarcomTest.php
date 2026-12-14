@@ -90,7 +90,7 @@ class RetiradaGarcomTest extends TestCase
         return $rascunho->fresh();
     }
 
-    public function test_cada_tela_monta_seu_rascunho_e_retoma_o_proprio_pelo_id(): void
+    public function test_cada_aparelho_monta_seu_rascunho_e_retoma_o_proprio_pelo_id(): void
     {
         $colega = User::factory()->garcom()->create(['name_first' => 'Bia']);
 
@@ -114,6 +114,7 @@ class RetiradaGarcomTest extends TestCase
         ]);
 
         $aparelhoA = Livewire::test(AtenderRetirada::class)->set('nome', 'Maria')->set('celular', '(64) 98888-7777');
+        $this->flushSession();
         $aparelhoB = Livewire::test(AtenderRetirada::class)->set('nome', 'Pedro')->set('celular', '(64) 97777-6666');
         $pedidoA = Pedido::findOrFail($aparelhoA->get('rascunhoId'));
         $pedidoB = Pedido::findOrFail($aparelhoB->get('rascunhoId'));
@@ -161,19 +162,15 @@ class RetiradaGarcomTest extends TestCase
         Livewire::test(AtenderRetirada::class)->set('rascunhoId', 999);
     }
 
-    public function test_abrir_tela_descarta_so_rascunhos_vazios_de_turnos_anteriores(): void
+    public function test_nova_retirada_no_mesmo_aparelho_volta_ao_rascunho_nao_enviado(): void
     {
-        $vazioAntigo = $this->service->rascunho($this->garcom);
-        $comItemAntigo = $this->service->rascunho($this->garcom);
-        $this->item($comItemAntigo);
-        Pedido::whereKey([$vazioAntigo->id, $comItemAntigo->id])->update(['created_at' => now()->subDays(2)]);
-        $vazioDoTurno = $this->service->rascunho($this->garcom);
+        $this->actingAs($this->garcom);
 
-        $this->service->rascunho($this->garcom);
+        $rascunho = Livewire::test(AtenderRetirada::class)->get('rascunhoId');
 
-        $this->assertSame(StatusPedidoEnum::CANCELADO->value, $vazioAntigo->fresh()->pedido_status);
-        $this->assertSame(StatusPedidoEnum::INICIADO->value, $comItemAntigo->fresh()->pedido_status);
-        $this->assertSame(StatusPedidoEnum::INICIADO->value, $vazioDoTurno->fresh()->pedido_status);
+        Livewire::test(AtenderRetirada::class)->assertSet('rascunhoId', $rascunho);
+        $this->flushSession();
+        $this->assertNotSame($rascunho, Livewire::test(AtenderRetirada::class)->get('rascunhoId'));
     }
 
     public function test_enviar_rascunho_descartado_avisa_em_vez_de_fingir_reenvio(): void

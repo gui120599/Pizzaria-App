@@ -19,6 +19,7 @@ use App\Services\Garcom\AtendimentoMesaService;
 use App\Services\SessaoMesaService;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
 use Tests\TestCase;
 
@@ -154,6 +155,76 @@ class PainelGarcomTest extends TestCase
 
         $this->assertSame(StatusPedidoEnum::ABERTO->value, $rascunho->fresh()->pedido_status);
         $this->assertNotSame($rascunho->id, $tela->get('rascunhoId'));
+    }
+
+    public function test_mesmo_login_em_dois_aparelhos_monta_duas_rodadas_na_mesa(): void
+    {
+        $this->actingAs($this->garcom);
+        $sessao = $this->sessaoAberta();
+
+        $aparelhoA = Livewire::test(AtenderMesa::class, ['sessao' => $sessao->id]);
+        $this->flushSession();
+        $aparelhoB = Livewire::test(AtenderMesa::class, ['sessao' => $sessao->id]);
+        $rodadaA = Pedido::findOrFail($aparelhoA->get('rascunhoId'));
+        $rodadaB = Pedido::findOrFail($aparelhoB->get('rascunhoId'));
+        $this->item($rodadaA);
+        $this->item($rodadaB);
+        $this->item($rodadaB);
+
+        $aparelhoA->call('enviarRodada');
+
+        $this->assertNotSame($rodadaA->id, $rodadaB->id);
+        $this->assertSame(StatusPedidoEnum::ABERTO->value, $rodadaA->fresh()->pedido_status);
+        $this->assertSame(1, $rodadaA->item_pedido_pedido_id()->count());
+        $this->assertSame(StatusPedidoEnum::INICIADO->value, $rodadaB->fresh()->pedido_status);
+        $this->assertSame(2, $rodadaB->item_pedido_pedido_id()->count());
+    }
+
+    public function test_voltar_a_mesa_no_mesmo_aparelho_retoma_a_rodada(): void
+    {
+        $this->actingAs($this->garcom);
+        $sessao = $this->sessaoAberta();
+
+        $rodada = Livewire::test(AtenderMesa::class, ['sessao' => $sessao->id])->get('rascunhoId');
+
+        Livewire::test(AtenderMesa::class, ['sessao' => $sessao->id])->assertSet('rascunhoId', $rodada);
+        $this->flushSession();
+        Livewire::withQueryParams(['rodada' => $rodada])
+            ->test(AtenderMesa::class, ['sessao' => $sessao->id])
+            ->assertSet('rascunhoId', $rodada);
+    }
+
+    public function test_rodada_de_outro_aparelho_pode_ser_continuada_aqui(): void
+    {
+        $this->actingAs($this->garcom);
+        $sessao = $this->sessaoAberta();
+        $deOutroAparelho = app(AtendimentoMesaService::class)->rascunho($sessao, $this->garcom);
+        $this->item($deOutroAparelho);
+        $doColega = app(AtendimentoMesaService::class)->rascunho($sessao, User::factory()->garcom()->create(['name_first' => 'Bia']));
+        $this->item($doColega);
+
+        Livewire::test(AtenderMesa::class, ['sessao' => $sessao->id])
+            ->set('aba', 'rodadas')
+            ->assertSee('Rodada montada e não enviada')
+            ->assertSeeHtml("continuarRodada({$deOutroAparelho->id})")
+            ->assertDontSeeHtml("continuarRodada({$doColega->id})")
+            ->call('continuarRodada', $doColega->id)
+            ->assertNotified('Essa rodada já foi enviada ou não está mais em montagem.')
+            ->call('continuarRodada', $deOutroAparelho->id)
+            ->assertSet('rascunhoId', $deOutroAparelho->id)
+            ->assertSet('aba', 'pedir');
+
+        Livewire::test(AtenderMesa::class, ['sessao' => $sessao->id])->assertSet('rascunhoId', $deOutroAparelho->id);
+    }
+
+    public function test_rodada_da_tela_da_mesa_nao_aceita_troca_pelo_navegador(): void
+    {
+        $this->actingAs($this->garcom);
+        $sessao = $this->sessaoAberta();
+
+        $this->expectException(CannotUpdateLockedPropertyException::class);
+
+        Livewire::test(AtenderMesa::class, ['sessao' => $sessao->id])->set('rascunhoId', 999);
     }
 
     public function test_marcar_rodada_pronta_como_servida(): void
