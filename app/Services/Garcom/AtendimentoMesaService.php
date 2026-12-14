@@ -18,6 +18,7 @@ use App\Services\ClienteResolverService;
 use App\Services\PedidoStatusService;
 use App\Services\PromocaoAdicionalService;
 use App\Services\PromocaoCombo\PromocaoComboService;
+use App\Services\PromocaoDescontoPedidoService;
 use App\Services\PromocaoRelampagoService;
 use App\Services\SessaoMesaService;
 use App\Support\TotaisPedido;
@@ -60,12 +61,18 @@ class AtendimentoMesaService
             return $existente;
         }
 
-        return Pedido::create([
+        $rascunho = Pedido::create([
             'pedido_status' => StatusPedidoEnum::INICIADO->value,
             'pedido_origem' => PedidoOrigemEnum::MESA,
             'pedido_sessao_mesa_id' => $sessao->id,
             'pedido_usuario_garcom_id' => $garcom->id,
         ]);
+
+        // Desconto no Pedido já no rascunho, para o garçom ver o total com
+        // ele; o envio confere de novo. Mesa não tem forma de pagamento.
+        app(PromocaoDescontoPedidoService::class)->vincularPorRegras($rascunho, []);
+
+        return $rascunho;
     }
 
     /**
@@ -120,6 +127,13 @@ class AtendimentoMesaService
 
             if ($itens->isEmpty()) {
                 throw new RuntimeException('Adicione pelo menos um item antes de enviar.');
+            }
+
+            // Rodada do garçom: o Desconto no Pedido vale pelo horário do envio
+            // (mínimo e teto por rodada). A do QR já decidiu no pedido do cliente.
+            if ($pedido->pedido_origem === PedidoOrigemEnum::MESA) {
+                app(PromocaoDescontoPedidoService::class)->vincularPorRegras($pedido, []);
+                $itens = $pedido->item_pedido_pedido_id()->where('item_pedido_status', 'INSERIDO')->get();
             }
 
             $totais = TotaisPedido::paraItens($itens, null);

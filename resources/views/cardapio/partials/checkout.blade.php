@@ -109,6 +109,12 @@
                 <span x-text="$store.cart.avisoPagamentoRemovido.join(', ')" class="font-semibold"></span>.
             </p>
         </template>
+        <template x-if="$store.cart.avisoDescontoPedidoPagamento">
+            <p class="mt-2 rounded-xl border border-ouro/30 bg-ouro/10 px-3 py-2 text-xs leading-snug">
+                <i class='bx bx-error-circle text-ouro' aria-hidden="true"></i>
+                <span x-text="$store.cart.avisoDescontoPedidoPagamento"></span>
+            </p>
+        </template>
         <template x-if="$store.cart.avisoPagamentoRestaurado.length > 0">
             <p class="mt-2 rounded-xl border border-manjericao/30 bg-manjericao/5 px-3 py-2 text-xs leading-snug">
                 <i class='bx bx-check-circle text-manjericao' aria-hidden="true"></i>
@@ -156,6 +162,9 @@
                 </button>
             </div>
             <p x-show="$store.cart.cupom.erro" x-cloak x-text="$store.cart.cupom.erro" class="mt-1.5 text-xs text-tomate"></p>
+            <p x-show="$store.cart.cupomVigente && $store.cart.descontoPedidoPrevia?.valor > 0 && $store.cart.descontoPedidoPrevia?.modo_cupom !== 'ACUMULA'" x-cloak class="mt-1.5 text-xs text-farinha">
+                Com o cupom, o desconto <span x-text="$store.cart.descontoPedidoPrevia?.nome"></span> não se aplica.
+            </p>
             <p x-show="$store.cart.cupom.aplicado && !$store.cart.cupomVigente" x-cloak class="mt-1.5 text-xs text-ouro">
                 O carrinho mudou: o desconto será recalculado ao confirmar o pedido.
             </p>
@@ -182,6 +191,10 @@
     </div>
     <div x-show="$store.cart.totalDesconto > 0" x-cloak class="flex justify-between text-sm text-ouro">
         <span>Descontos de promoção</span><span class="num" x-text="'− ' + $store.cart.formatar($store.cart.totalDesconto)"></span>
+    </div>
+    <div x-show="$store.cart.descontoPedido > 0" x-cloak class="flex justify-between gap-3 text-sm text-manjericao">
+        <span class="min-w-0" x-text="$store.cart.descontoPedidoPrevia?.nome"></span>
+        <span class="num shrink-0" x-text="'− ' + $store.cart.formatar($store.cart.descontoPedido)"></span>
     </div>
     <div x-show="$store.cart.cupomDesconto > 0" x-cloak class="flex justify-between text-sm text-ouro">
         <span>Cupom <span x-text="$store.cart.cupom.codigo" class="font-semibold"></span></span>

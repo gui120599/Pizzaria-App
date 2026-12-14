@@ -8,12 +8,14 @@ use App\Models\Cliente;
 use App\Models\ItensPedido;
 use App\Models\OpcoesEntregas;
 use App\Models\Pedido;
+use App\Models\PromocaoDescontoPedido;
 use App\Models\User;
 use App\Services\ClienteResolverService;
 use App\Services\FiadoPedidoService;
 use App\Services\PagamentosCombinadosService;
 use App\Services\PedidoStatusService;
 use App\Services\PromocaoCombo\PromocaoComboService;
+use App\Services\PromocaoDescontoPedidoService;
 use App\Services\PromocaoRelampagoService;
 use App\Support\JanelaOperacional;
 use App\Support\Telefone;
@@ -54,11 +56,17 @@ class RetiradaService
             return $existente;
         }
 
-        return Pedido::create([
+        $rascunho = Pedido::create([
             'pedido_status' => StatusPedidoEnum::INICIADO->value,
             'pedido_origem' => PedidoOrigemEnum::GARCOM,
             'pedido_usuario_garcom_id' => $garcom->id,
         ]);
+
+        // Desconto no Pedido já no rascunho (forma ainda não escolhida); o
+        // envio confere com a opção de entrega e as formas de pagamento.
+        app(PromocaoDescontoPedidoService::class)->vincularPorRegras($rascunho, null);
+
+        return $rascunho;
     }
 
     /**
@@ -136,14 +144,15 @@ class RetiradaService
 
             $opcao = $this->opcaoEntregaRetirada($opcaoEntregaId);
             app(PromocaoRelampagoService::class)->exigirEntregaPermitida($itens->pluck('item_pedido_promocao_id'), $opcao->id);
-            $itens = $this->comComboDaOpcao($pedido, $opcao->id);
+            $this->comComboDaOpcao($pedido, $opcao->id);
+            [$itens, $avisoDesconto] = $this->comDescontoDoEnvio($pedido, $opcao->id, $informouPagamento ? $pagamentos : [], $fiado);
             $cliente = $clienteEscolhido && Telefone::canonico($digitosCelular) === null
                 ? $clienteEscolhido
                 : $this->clientes->resolverOuCriar(['nome' => $nome, 'celular' => $digitosCelular]);
             $totais = TotaisPedido::paraItens($itens, $opcao);
 
             if ($informouPagamento) {
-                $this->exigirSomaDoTotal($pagamentos, $totais['total']);
+                $this->exigirSomaDoTotal($pagamentos, $totais['total'], $avisoDesconto);
             }
 
             if ($fiado) {
@@ -211,17 +220,46 @@ class RetiradaService
      *
      * @throws RuntimeException
      */
-    private function exigirSomaDoTotal(array $pagamentos, float $total): void
+    private function exigirSomaDoTotal(array $pagamentos, float $total, string $complemento = ''): void
     {
         $somaPagamentos = collect($pagamentos)->sum(fn (array $p): float => PagamentosCombinadosService::valorDigitado($p['valor']));
 
         if (abs($somaPagamentos - $total) > 0.01) {
             throw new RuntimeException(sprintf(
-                'A soma das formas de pagamento (R$ %s) precisa bater com o total do pedido (R$ %s).',
+                'A soma das formas de pagamento (R$ %s) precisa bater com o total do pedido (R$ %s).%s',
                 number_format($somaPagamentos, 2, ',', '.'),
                 number_format($total, 2, ',', '.'),
+                $complemento !== '' ? ' '.$complemento : '',
             ));
         }
+    }
+
+    /**
+     * Desconto no Pedido pelo horário do envio, a opção de entrega e as
+     * formas de pagamento (sem forma = "paga no caixa": promoção restrita a
+     * forma não vale). Devolve as linhas já com o rateio e, se o desconto do
+     * rascunho caiu pela forma de pagamento, o aviso para o garçom.
+     *
+     * @param  array<int, array{opcaoPagamentoId?: ?int}>  $pagamentos
+     * @return array{0: Collection<int, ItensPedido>, 1: string}
+     */
+    private function comDescontoDoEnvio(Pedido $pedido, int $opcaoEntregaId, array $pagamentos, bool $fiado): array
+    {
+        $antes = $pedido->pedido_promocao_desconto_id
+            ? PromocaoDescontoPedido::with('opcoesPagamento')->find($pedido->pedido_promocao_desconto_id)
+            : null;
+
+        $pedido->pedido_opcaoentrega_id = $opcaoEntregaId;
+        $pedido->pedido_fiado = $fiado;
+
+        $formas = collect($pagamentos)->pluck('opcaoPagamentoId')->filter()->map(fn ($id): int => (int) $id)->values()->all();
+        $depois = app(PromocaoDescontoPedidoService::class)->vincularPorRegras($pedido, $fiado ? [] : $formas);
+
+        $aviso = $antes && ! $depois && $antes->restringePagamento() && ! $antes->pagamentoAceito($fiado ? [] : $formas)
+            ? sprintf('O desconto "%s" vale só para %s.', $antes->pdp_nome, $antes->textoPagamentos())
+            : '';
+
+        return [$pedido->item_pedido_pedido_id()->where('item_pedido_status', 'INSERIDO')->get(), $aviso];
     }
 
     /**
@@ -283,16 +321,18 @@ class RetiradaService
             }
 
             app(PromocaoRelampagoService::class)->exigirEntregaPermitida($itens->pluck('item_pedido_promocao_id'), $opcao->id);
-            $itens = $this->comComboDaOpcao($pedido, $opcao->id);
+            $this->comComboDaOpcao($pedido, $opcao->id);
+            [$itens, $avisoDesconto] = $this->comDescontoDoEnvio($pedido, $opcao->id, $pagamentos, $fiado);
 
             $totais = TotaisPedido::paraItens($itens, $opcao);
             $somaPagamentos = collect($pagamentos)->sum(fn (array $p): float => PagamentosCombinadosService::valorDigitado($p['valor']));
 
             if (! $fiado && abs($somaPagamentos - $totais['total']) > 0.01) {
                 throw new RuntimeException(sprintf(
-                    'A soma das formas de pagamento (R$ %s) precisa bater com o total com frete (R$ %s).',
+                    'A soma das formas de pagamento (R$ %s) precisa bater com o total com frete (R$ %s).%s',
                     number_format($somaPagamentos, 2, ',', '.'),
                     number_format($totais['total'], 2, ',', '.'),
+                    $avisoDesconto !== '' ? ' '.$avisoDesconto : '',
                 ));
             }
 

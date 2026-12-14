@@ -29,6 +29,8 @@ export function registrarCarrinho(Alpine, dados) {
     // Aviso ao abrir o cardápio: promoções em destaque (combo, relâmpago,
     // "leve outro produto"), na ordem da página. Ver CardapioService::anunciosPromocoes().
     const _anunciosPromocoes    = dados.anunciosPromocoes ?? [];
+    // Desconto no Pedido (ex.: 5%) vigente; o valor vem da prévia do servidor.
+    const _descontoPedido       = dados.descontoPedido ?? null;
     // "Leve também": produtoId => ids sugeridos (Produto::leveTambem), só os
     // que estão na tela. Pelo preço normal; o servidor precifica no checkout.
     const _leveTambem           = dados.leveTambem ?? {};
@@ -133,7 +135,7 @@ export function registrarCarrinho(Alpine, dados) {
         // Prévia calculada no servidor (/cardapio/carrinho/precificar) a
         // cada mudança da sacola; o checkout recalcula do zero.
         // linhas: cartKey => desconto; assinatura: sacola que gerou a resposta.
-        combo: { desconto: 0, linhas: {}, aplicacoes: [], pendencias: [], assinatura: '' },
+        combo: { desconto: 0, linhas: {}, aplicacoes: [], pendencias: [], assinatura: '', descontoPedido: null },
         _comboSeq: 0,
         _comboTimer: null,
         // Combos e pendências por promoção na última resposta. null = ainda
@@ -475,10 +477,26 @@ export function registrarCarrinho(Alpine, dados) {
             if (!this.form.opcaoEntregaId) return 0;
             const opcao = _opcoesEntregas.find(o => o.id === this.form.opcaoEntregaId);
             if (!opcao || !opcao.valor_frete) return 0;
-            if (opcao.min_frete > 0 && (this.total - this.cupomDesconto) >= opcao.min_frete) return 0;
+            if (opcao.min_frete > 0 && (this.total - this.descontoPedido - this.cupomDesconto) >= opcao.min_frete) return 0;
             return opcao.valor_frete;
         },
-        get totalComFrete() { return this.total - this.cupomDesconto + this.valorFrete; },
+        get totalComFrete() { return this.total - this.descontoPedido - this.cupomDesconto + this.valorFrete; },
+        /** Prévia do Desconto no Pedido para a sacola atual (null sem promoção). */
+        get descontoPedidoPrevia() { return this.comboVigente ? this.combo.descontoPedido : null; },
+        /** Com cupom aplicado e regra "substitui"/"vale o maior", o automático sai. */
+        get descontoPedido() {
+            const previa = this.descontoPedidoPrevia;
+            if (!previa) return 0;
+            if (this.cupomVigente && previa.modo_cupom !== 'ACUMULA') return 0;
+            return previa.valor ?? 0;
+        },
+        get totalComDescontoPedido() { return Math.max(0, Math.round((this.total - this.descontoPedido) * 100) / 100); },
+        /** A forma escolhida não vale para o Desconto no Pedido. */
+        get avisoDescontoPedidoPagamento() {
+            const ids = _descontoPedido?.pagamentoIds ?? [];
+            if (!this.form.pagamentoId || ids.length === 0 || ids.includes(this.form.pagamentoId)) return '';
+            return `O desconto "${_descontoPedido.nome}" (${_descontoPedido.texto}) vale só para pagamento em ${_descontoPedido.pagamentos}.`;
+        },
         save()  {
             localStorage.setItem(_chaveCarrinho, JSON.stringify(this.items));
             this.agendarCombo();
@@ -490,7 +508,7 @@ export function registrarCarrinho(Alpine, dados) {
             this._countSalvo = count;
             this.verificarExigencias();
         },
-        clear() { this.items = []; this._countSalvo = 0; this._unidadesExigidas = {}; this.combo = { desconto: 0, linhas: {}, aplicacoes: [], pendencias: [], assinatura: '' }; this._comboPorPromocao = {}; this._comboUnidades = {}; this.avisoPagamentoRemovido = []; this.avisoPagamentoRestaurado = []; localStorage.removeItem(_chaveCarrinho); },
+        clear() { this.items = []; this._countSalvo = 0; this._unidadesExigidas = {}; this.combo = { desconto: 0, linhas: {}, aplicacoes: [], pendencias: [], assinatura: '', descontoPedido: null }; this._comboPorPromocao = {}; this._comboUnidades = {}; this.avisoPagamentoRemovido = []; this.avisoPagamentoRestaurado = []; localStorage.removeItem(_chaveCarrinho); },
 
         // ── Promoção Combo: prévia do servidor e convites ──
         /** O que o servidor precisa para precificar (nunca preço). */
@@ -522,7 +540,7 @@ export function registrarCarrinho(Alpine, dados) {
         async atualizarCombo(inicial = false) {
             const itens = this.items.slice();
             const seq = ++this._comboSeq;
-            if (_promocoesCombo.length === 0 || itens.length === 0) {
+            if ((_promocoesCombo.length === 0 && !_descontoPedido) || itens.length === 0) {
                 this.aplicarRespostaCombo(null, itens, inicial);
                 return;
             }
@@ -560,7 +578,7 @@ export function registrarCarrinho(Alpine, dados) {
                 nomesItens: a.itens.map(indice => itens[indice]?.nome).filter(Boolean),
             }));
             const pendencias = data?.pendencias ?? [];
-            this.combo = { desconto: data?.desconto ?? 0, linhas, aplicacoes, pendencias, assinatura };
+            this.combo = { desconto: data?.desconto ?? 0, linhas, aplicacoes, pendencias, assinatura, descontoPedido: data?.desconto_pedido ?? null };
 
             const porPromocao = {};
             aplicacoes.forEach(a => { porPromocao[a.promocao_id] = (porPromocao[a.promocao_id] ?? 0) + 1; });
@@ -729,7 +747,7 @@ export function registrarCarrinho(Alpine, dados) {
         get progressoFrete() {
             const opcao = _opcoesEntregas.find(o => o.requer_endereco && o.valor_frete > 0 && o.min_frete > 0);
             if (!opcao) return null;
-            const base  = this.total - this.cupomDesconto;
+            const base  = this.total - this.descontoPedido - this.cupomDesconto;
             const falta = Math.max(0, Math.round((opcao.min_frete - base) * 100) / 100);
             return { minimo: opcao.min_frete, falta, atingido: falta === 0, pct: Math.min(100, Math.max(4, base / opcao.min_frete * 100)) };
         },
@@ -1036,6 +1054,7 @@ export function registrarCarrinho(Alpine, dados) {
                         codigo_cupom: c.codigo,
                         telefone: this.form.telefone || null,
                         opcao_pagamento_id: this.form.pagamentoId,
+                        opcao_entrega_id: this.form.opcaoEntregaId,
                         itens: this.items.map(i => ({
                             id: i.id, qty: i.qty, sabores: i.sabores ?? null, respostas: i.respostas ?? null,
                             adicionais: i.adicionais ?? null, oferta_produto_id: i.oferta?.produtoId ?? null,
@@ -1164,6 +1183,8 @@ export function registrarCarrinho(Alpine, dados) {
                     msg += `\nDesconto: -R$${data.total_desconto.toFixed(2).replace('.', ',')}`;
                 if (this.cupom.aplicado && data.valor_desconto_cupom > 0)
                     msg += ` (cupom ${this.cupom.codigo}: -R$${data.valor_desconto_cupom.toFixed(2).replace('.', ',')})`;
+                if (data.valor_desconto_promocao > 0)
+                    msg += ` (${data.promocao_desconto_nome}: -R$${data.valor_desconto_promocao.toFixed(2).replace('.', ',')})`;
                 if (data.valor_frete > 0)
                     msg += `\nTaxa de entrega: R$${data.valor_frete.toFixed(2).replace('.', ',')}`;
                 msg += `\n*Total: R$${data.total_final.toFixed(2).replace('.', ',')}*`;

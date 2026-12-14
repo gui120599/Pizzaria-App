@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\CanalPromocaoDescontoEnum;
 use App\Enums\ProdutoTipoEnum;
 use App\Models\OpcoesEntregas;
 use App\Models\Produto;
@@ -9,6 +10,7 @@ use App\Models\PromocaoAdicional;
 use App\Models\PromocaoAdicionalOferta;
 use App\Models\PromocaoAdicionalRegra;
 use App\Models\PromocaoCombo;
+use App\Models\PromocaoDescontoPedido;
 use App\Models\PromocaoRelampago;
 use App\Models\PromocaoRelampagoProduto;
 use App\Services\PromocaoCombo\PromocaoComboService;
@@ -16,7 +18,8 @@ use Illuminate\Support\Collection;
 
 /**
  * Promoções vigentes agora, resumidas para o atendente (aba "Promoções" do
- * catálogo no Atender Pedido): relâmpago, produto adicional e combo, cada uma
+ * catálogo no Atender Pedido): Desconto no Pedido, relâmpago, produto
+ * adicional e combo, cada uma
  * com as regras em texto curto e os produtos que o seletor consegue lançar.
  * Só leitura: o lançamento segue o fluxo normal do produto, que reprecifica.
  *
@@ -42,9 +45,39 @@ class PromocoesVigentesAtendimentoService
     public function listar(bool $mesa = false): array
     {
         return array_values(array_filter(
-            [...$this->relampagos(), ...$this->adicionais($mesa), ...$this->combos($mesa)],
-            fn (array $cartao): bool => $cartao['produtos'] !== [],
+            [...$this->descontos($mesa), ...$this->relampagos(), ...$this->adicionais($mesa), ...$this->combos($mesa)],
+            // Desconto no Pedido vale para o pedido todo: aparece mesmo sem produtos.
+            fn (array $cartao): bool => $cartao['produtos'] !== [] || $cartao['tipo'] === 'desconto',
         ));
+    }
+
+    /**
+     * Desconto no Pedido (ex.: 5% em qualquer pedido) do canal: entra sozinho
+     * ao salvar; o cartão só lembra o atendente das regras.
+     *
+     * @return list<Cartao>
+     */
+    private function descontos(bool $mesa): array
+    {
+        return app(PromocaoDescontoPedidoService::class)
+            ->elegiveis($mesa ? CanalPromocaoDescontoEnum::MESA : CanalPromocaoDescontoEnum::ATENDENTE, null, null)
+            ->map(fn (PromocaoDescontoPedido $promocao): array => [
+                'tipo' => 'desconto',
+                'chave' => 'desconto-'.$promocao->id,
+                'nome' => $promocao->pdp_nome,
+                'descricao' => $promocao->pdp_descricao,
+                'destaque' => $promocao->textoDesconto().($promocao->restringeProdutos() ? ' nos produtos da promoção' : ' em todo o pedido').' — aplicado sozinho ao salvar',
+                'vigencia' => $promocao->textoVigencia(),
+                'restricoes' => array_values(array_filter([
+                    ...$promocao->restricoesEmTexto(),
+                    $this->textoEntrega((array) $promocao->pdp_opcoes_entrega),
+                    $promocao->pdp_modo_cupom->getLabel(),
+                ])),
+                'brindes' => [],
+                'produtos' => $this->cartoesDeProdutos($promocao->produtos->pluck('id')),
+            ])
+            ->values()
+            ->all();
     }
 
     /** @return list<Cartao> */

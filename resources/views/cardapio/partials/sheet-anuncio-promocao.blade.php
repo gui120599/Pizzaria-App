@@ -7,7 +7,7 @@
 --}}
 <div x-show="$store.cart.anuncio.open" x-cloak class="fixed inset-0 z-[70] flex items-end justify-center sm:items-center"
      role="dialog" aria-modal="true" aria-labelledby="titulo-anuncio-promocao"
-     x-data="{ rotulos: { combo: ['Promoção de hoje', 'bxs-offer'], relampago: ['Promoção relâmpago', 'bxs-bolt'], adicional: ['Oferta especial', 'bxs-gift'] } }"
+     x-data="{ rotulos: { combo: ['Promoção de hoje', 'bxs-offer'], relampago: ['Promoção relâmpago', 'bxs-bolt'], adicional: ['Oferta especial', 'bxs-gift'], desconto: ['Desconto automático', 'bxs-discount'] } }"
      @keydown.escape.window="$store.cart.anuncio.open && $store.cart.fecharAnuncio()">
     <div class="absolute inset-0 bg-black/70" @click="$store.cart.fecharAnuncio()"></div>
     <div x-show="$store.cart.anuncio.open"
@@ -67,7 +67,7 @@
                     <i class='bx bx-time-five shrink-0 text-lg text-ouro' aria-hidden="true"></i>
                     <span x-text="'Estamos fechados agora.' + ($store.cart.anuncio.abreEm ? ' Abrimos ' + $store.cart.anuncio.abreEm + '.' : '')"></span>
                 </p>
-                <button type="button" @click="$store.cart.verPromocaoAnunciada($store.cart.anuncio.promocao)" class="botao-brasa mt-5 h-12 w-full text-base">Ver itens da promoção</button>
+                <button type="button" @click="$store.cart.verPromocaoAnunciada($store.cart.anuncio.promocao)" class="botao-brasa mt-5 h-12 w-full text-base" x-text="$store.cart.anuncio.promocao?.tipo === 'desconto' ? 'Ver o cardápio' : 'Ver itens da promoção'">Ver itens da promoção</button>
 
                 {{-- Demais promoções vigentes: um toque fecha o aviso e rola até a seção. --}}
                 <template x-if="$store.cart.anuncio.outras.length > 0">

@@ -40,6 +40,9 @@ class CupomPedidoService
                 $pedido->pedido_cupom_id = $cupom->id;
             }
 
+            // Desconto no Pedido antes do cupom: com "cupom substitui" ou "vale
+            // o maior" ele sai; com "acumula", o cupom incide sobre o que sobrou.
+            app(PromocaoDescontoPedidoService::class)->reaplicar($pedido);
             $this->reaplicar($pedido);
 
             app(ComissaoService::class)->sincronizarComCupom($pedido);
@@ -65,6 +68,10 @@ class CupomPedidoService
                 'pedido_cupom_id' => null,
                 'pedido_valor_desconto_cupom' => 0,
             ]);
+            $pedido->pedido_cupom_id = null;
+
+            // Sem o cupom, o Desconto no Pedido do vínculo volta.
+            app(PromocaoDescontoPedidoService::class)->reaplicar($pedido);
 
             app(ComissaoService::class)->sincronizarComCupom($pedido);
         });

@@ -5,6 +5,52 @@
     quantidade vendida).
 --}}
 
+{{-- Desconto no Pedido (ex.: 5% em todo o pedido): banner e regras. O valor aparece na sacola. --}}
+@if ($descontoPedido ?? null)
+    <section id="secao_desconto_pedido" data-secao data-ocultar-na-busca class="px-4 pt-6 lg:px-0">
+        <div class="overflow-hidden rounded-card border border-manjericao/30 bg-[linear-gradient(135deg,rgb(74_222_128/.10),transparent_60%)]">
+            @if ($descontoPedido['imagem'] || $descontoPedido['imagem_mobile'])
+                <picture>
+                    @if ($descontoPedido['imagem'] && $descontoPedido['imagem_mobile'])
+                        <source media="(min-width: 1024px)" srcset="{{ $descontoPedido['imagem'] }}" width="1680" height="640">
+                    @endif
+                    <img src="{{ $descontoPedido['imagem_mobile'] ?? $descontoPedido['imagem'] }}" alt="{{ $descontoPedido['nome'] }}"
+                         width="{{ $descontoPedido['imagem_mobile'] ? 1080 : 1680 }}" height="{{ $descontoPedido['imagem_mobile'] ? 1080 : 640 }}"
+                         class="{{ $descontoPedido['imagem_mobile'] ? 'aspect-square' : 'aspect-[21/8]' }} w-full bg-forno-3 object-cover lg:aspect-[21/8]">
+                </picture>
+            @endif
+            <div class="flex items-start gap-3 p-4">
+                <span class="grid size-12 shrink-0 place-items-center rounded-2xl bg-manjericao/15 text-3xl text-manjericao">
+                    <i class='bx bxs-discount' aria-hidden="true"></i>
+                </span>
+                <div class="min-w-0">
+                    <p class="text-[11px] font-bold uppercase tracking-[.12em] text-manjericao">Desconto automático</p>
+                    <h2 class="mt-0.5 font-display text-2xl font-bold tracking-tight lg:text-[26px]">{{ $descontoPedido['destaque'] }}</h2>
+                    <p class="mt-0.5 text-[14px] text-creme">{{ $descontoPedido['nome'] }} <span class="text-[12.5px] text-farinha">· aplicado sozinho na sacola, sem cupom</span></p>
+                    @if ($descontoPedido['descricao'])
+                        <p class="mt-1 text-[13.5px] text-farinha">{{ $descontoPedido['descricao'] }}</p>
+                    @endif
+                    <div class="mt-2 flex flex-wrap items-center gap-1.5">
+                        @if ($descontoPedido['segundos_restantes'] !== null)
+                            <span x-data="cronometro({{ (int) $descontoPedido['segundos_restantes'] }})"
+                                  class="num inline-flex items-center gap-1 rounded-full bg-tomate/15 px-2.5 py-1 text-[12.5px] font-bold text-creme">
+                                <i class='bx bx-time-five text-sm text-tomate' aria-hidden="true"></i>
+                                <span x-text="encerrada ? 'Promoção encerrada' : 'Termina em ' + texto">Termina em breve</span>
+                            </span>
+                        @endif
+                        @foreach ($descontoPedido['restricoes'] as $restricao)
+                            <span class="inline-flex items-center gap-1 rounded-full border border-manjericao/40 bg-manjericao/10 px-2.5 py-1 text-[12.5px] font-semibold text-creme">
+                                <i class='bx bx-check text-sm text-manjericao' aria-hidden="true"></i>
+                                {{ $restricao }}
+                            </span>
+                        @endforeach
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+@endif
+
 {{-- Promoção Combo: banner (quando cadastrado), a regra e os itens participantes. --}}
 @foreach ($promocoesCombo ?? [] as $combo)
     <section id="{{ $loop->first ? 'secao_combo' : 'secao_combo_'.$combo['promocaoId'] }}"

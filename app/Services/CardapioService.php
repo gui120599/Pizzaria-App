@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\CanalPromocaoDescontoEnum;
 use App\Models\Adicional;
 use App\Models\AvaliacaoLink;
 use App\Models\BannerCardapio;
@@ -407,7 +408,8 @@ class CardapioService
             ])
             ->all();
 
-        $anunciosPromocoes = $this->anunciosPromocoes($promocoesCombo, $promocoesRelampago, $campanhasAdicionaisAtivas);
+        $descontoPedido = $this->descontoPedido($mesa);
+        $anunciosPromocoes = $this->anunciosPromocoes($promocoesCombo, $promocoesRelampago, $campanhasAdicionaisAtivas, $descontoPedido);
 
         // "Leve também" (Produto::leveTambem): produtoId => ids sugeridos na
         // ordem do cadastro, só os que estão na tela (têm card e preço).
@@ -424,7 +426,44 @@ class CardapioService
             ->filter(fn (array $ids): bool => $ids !== [])
             ->all();
 
-        return compact('banners', 'anunciosPromocoes', 'leveTambem', 'promocoesCombo', 'campanhasExigencia', 'produtosTela', 'categorias', 'promocoesRelampago', 'promocoesAdicionais', 'campanhasAdicionaisAtivas', 'promocoes', 'maisVendidos', 'top10Ids', 'opcoesEntregas', 'opcoesPagamento', 'categoriasComSabores', 'perguntasProdutos', 'perguntasCombos', 'adicionaisProdutos', 'estaAberto', 'proximoHorario', 'horarios', 'avaliacaoLinks');
+        return compact('banners', 'anunciosPromocoes', 'descontoPedido', 'leveTambem', 'promocoesCombo', 'campanhasExigencia', 'produtosTela', 'categorias', 'promocoesRelampago', 'promocoesAdicionais', 'campanhasAdicionaisAtivas', 'promocoes', 'maisVendidos', 'top10Ids', 'opcoesEntregas', 'opcoesPagamento', 'categoriasComSabores', 'perguntasProdutos', 'perguntasCombos', 'adicionaisProdutos', 'estaAberto', 'proximoHorario', 'horarios', 'avaliacaoLinks');
+    }
+
+    /**
+     * Promoção "Desconto no Pedido" vigente para o canal (cardápio ou mesa QR),
+     * para o banner, o aviso ao abrir e a linha da sacola. Entrega e
+     * pagamento ainda não foram escolhidos: a sacola pergunta ao servidor
+     * (CardapioCarrinhoController) e o checkout aplica a regra de verdade.
+     *
+     * @return array{id: int, nome: string, descricao: ?string, texto: string, destaque: string, restricoes: list<string>, pagamentoIds: list<int>, pagamentos: string, modoCupom: string, anunciar: bool, imagem: ?string, imagem_mobile: ?string, segundos_restantes: ?int}|null
+     */
+    private function descontoPedido(bool $mesa): ?array
+    {
+        $promocao = app(PromocaoDescontoPedidoService::class)
+            ->elegiveis($mesa ? CanalPromocaoDescontoEnum::MESA_QR : CanalPromocaoDescontoEnum::CARDAPIO, null, null)
+            ->first();
+
+        if (! $promocao) {
+            return null;
+        }
+
+        $fim = $promocao->fimDaOcorrencia();
+
+        return [
+            'id' => $promocao->id,
+            'nome' => $promocao->pdp_nome,
+            'descricao' => $promocao->pdp_descricao,
+            'texto' => $promocao->textoDesconto(),
+            'destaque' => $promocao->textoDesconto().($promocao->restringeProdutos() ? ' em produtos selecionados' : ' em todo o pedido'),
+            'restricoes' => $promocao->restricoesEmTexto(),
+            'pagamentoIds' => $promocao->opcoesPagamento->pluck('id')->map(fn ($id): int => (int) $id)->values()->all(),
+            'pagamentos' => $promocao->textoPagamentos(),
+            'modoCupom' => $promocao->pdp_modo_cupom->value,
+            'anunciar' => (bool) $promocao->pdp_anunciar_cardapio,
+            'imagem' => $promocao->urlImagem(),
+            'imagem_mobile' => $promocao->urlImagemMobile(),
+            'segundos_restantes' => $fim ? max(0, (int) now()->diffInSeconds($fim, false)) : null,
+        ];
     }
 
     /**
@@ -437,10 +476,27 @@ class CardapioService
      * @param  Collection<int, array<string, mixed>>  $campanhas
      * @return list<array{chave: string, tipo: string, nome: string, descricao: ?string, destaque: string, nota: ?string, imagem: ?string, imagem_mobile: ?string, saldo: float|int|null, secao: string, segundos_restantes?: ?int}>
      */
-    private function anunciosPromocoes(array $combos, Collection $relampagos, Collection $campanhas): array
+    private function anunciosPromocoes(array $combos, Collection $relampagos, Collection $campanhas, ?array $descontoPedido = null): array
     {
         $dinheiro = fn (float $valor): string => 'R$ '.number_format($valor, 2, ',', '.');
         $anuncios = [];
+
+        // Desconto no Pedido primeiro: vale para o pedido todo.
+        if ($descontoPedido && $descontoPedido['anunciar']) {
+            $anuncios[] = [
+                'chave' => 'desconto-'.$descontoPedido['id'],
+                'tipo' => 'desconto',
+                'nome' => $descontoPedido['nome'],
+                'descricao' => $descontoPedido['descricao'],
+                'destaque' => $descontoPedido['destaque'],
+                'nota' => $descontoPedido['restricoes'] !== [] ? implode(' · ', $descontoPedido['restricoes']).'.' : null,
+                'imagem' => $descontoPedido['imagem'],
+                'imagem_mobile' => $descontoPedido['imagem_mobile'],
+                'saldo' => null,
+                'segundos_restantes' => $descontoPedido['segundos_restantes'],
+                'secao' => 'secao_desconto_pedido',
+            ];
+        }
 
         foreach (array_values($combos) as $indice => $combo) {
             $anuncios[] = [

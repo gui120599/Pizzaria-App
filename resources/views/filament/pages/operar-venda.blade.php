@@ -466,6 +466,13 @@
                     </div>
                 @endif
 
+                @if ($descontoPedidoVenda = $this->descontoPedidoDaVenda)
+                    <div class="flex items-center justify-between gap-3 text-xs text-green-700 dark:text-green-400">
+                        <span class="min-w-0">{{ $descontoPedidoVenda['nome'] }} <span class="text-gray-400 dark:text-gray-500">(já nos itens)</span></span>
+                        <span class="shrink-0">− R$ {{ number_format($descontoPedidoVenda['valor'], 2, ',', '.') }}</span>
+                    </div>
+                @endif
+
                 @php $cortesiasDaVenda = (float) $this->itensCarrinho->where('item_venda_cortesia', true)->sum('item_venda_valor_tabela'); @endphp
                 @if ($cortesiasDaVenda > 0)
                     <div class="flex items-center justify-between text-xs text-amber-700 dark:text-amber-400">
@@ -1131,6 +1138,13 @@
                     @error('valorPagamento')
                         <p class="text-xs text-red-600 dark:text-red-400">{{ $message }}</p>
                     @enderror
+
+                    @if ($avisoDesconto = $this->avisoDescontoPedidoPagamento)
+                        <p class="text-xs rounded-lg border border-amber-200 dark:border-amber-500/20 bg-amber-50 dark:bg-amber-500/10 text-amber-800 dark:text-amber-300 p-2">
+                            O desconto "{{ $avisoDesconto['nome'] }}" vale só para pagamento em {{ $avisoDesconto['formas'] }}.
+                            Ao registrar esta forma, ele sai e o total sobe R$ {{ number_format($avisoDesconto['valor'], 2, ',', '.') }}.
+                        </p>
+                    @endif
 
                     @if ($opcaoSelecionada && (float) $opcaoSelecionada->opcaopag_valor_percentual_taxa > 0)
                         <p class="text-xs text-gray-400 dark:text-gray-500">

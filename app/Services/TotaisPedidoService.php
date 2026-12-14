@@ -17,8 +17,8 @@ use App\Support\TotaisPedido;
  * recebe o total no envio/confirmação. Não reprecifica nada, os preços de
  * cada linha já estão congelados no item.
  *
- * Pedido de app de delivery (APP_PARCEIRO) não recebe promoção combo nem
- * cupom (D21): o preço e o desconto vêm do app.
+ * Pedido de app de delivery (APP_PARCEIRO) não recebe promoção combo,
+ * Desconto no Pedido nem cupom (D21): o preço e o desconto vêm do app.
  */
 class TotaisPedidoService
 {
@@ -45,6 +45,9 @@ class TotaisPedidoService
         // preço da linha já com ela. Vem antes do cupom, que incide sobre o líquido.
         if ($comPromocoes) {
             app(PromocaoComboService::class)->reaplicar($pedido);
+            // Desconto no Pedido (ex.: 5%): depois do combo, antes do cupom.
+            // Também no rascunho, para o garçom e o checkout verem o desconto.
+            app(PromocaoDescontoPedidoService::class)->reaplicar($pedido);
         }
 
         if (! $inclusiveRascunho && $pedido->pedido_status === StatusPedidoEnum::INICIADO->value) {

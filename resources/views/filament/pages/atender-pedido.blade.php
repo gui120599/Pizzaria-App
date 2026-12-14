@@ -127,6 +127,16 @@
                             <dd>− R$ {{ number_format($resumo['desconto'], 2, ',', '.') }}</dd>
                         </div>
                     @endif
+                    {{-- Desconto no Pedido (ex.: 5%): já somado em "Desconto". --}}
+                    @if ($descontoPedido = $this->descontoPedidoNoResumo)
+                        <div class="flex justify-between gap-2 pl-3 text-xs text-green-600 dark:text-green-400">
+                            <dt class="min-w-0">inclui {{ $descontoPedido['nome'] }}</dt>
+                            <dd class="shrink-0">− R$ {{ number_format($descontoPedido['valor'], 2, ',', '.') }}</dd>
+                        </div>
+                        @if ($descontoPedido['aviso'])
+                            <p class="pl-3 text-xs text-gray-400 dark:text-gray-500">{{ $descontoPedido['aviso'] }}</p>
+                        @endif
+                    @endif
                     @if ($tipoAtendimento === \App\Enums\TipoAtendimentoEnum::DELIVERY || $resumo['frete'] > 0)
                         <div class="flex justify-between text-gray-600 dark:text-gray-300">
                             <dt>Taxa de entrega</dt>

@@ -253,7 +253,8 @@ class PromocaoComboService
     }
 
     /**
-     * Valor da linha sem combo e sem cupom: o que `calcularLinha()` daria.
+     * Valor da linha sem combo, sem Desconto no Pedido e sem cupom: o que
+     * `calcularLinha()` daria.
      * Cortesia não cobra nada.
      */
     public static function valorSemDescontosExtras(ItensPedido $item): float
@@ -476,17 +477,20 @@ class PromocaoComboService
 
         $base = self::valorSemDescontosExtras($item);
         $descontoCombo = min($descontoCombo, $base);
-        $descontoCupom = min(round((float) $item->item_pedido_desconto_cupom, 2), round($base - $descontoCombo, 2));
-        $valor = round($base - $descontoCombo - $descontoCupom, 2);
+        $descontoPromocao = min(round((float) $item->item_pedido_desconto_promo_pedido, 2), round($base - $descontoCombo, 2));
+        $descontoCupom = min(round((float) $item->item_pedido_desconto_cupom, 2), round($base - $descontoCombo - $descontoPromocao, 2));
+        $valor = round($base - $descontoCombo - $descontoPromocao - $descontoCupom, 2);
 
         if (abs($atual - $descontoCombo) < 0.001
             && abs((float) $item->item_pedido_valor - $valor) < 0.001
+            && abs((float) $item->item_pedido_desconto_promo_pedido - $descontoPromocao) < 0.001
             && abs((float) $item->item_pedido_desconto_cupom - $descontoCupom) < 0.001) {
             return;
         }
 
         $item->update([
             'item_pedido_desconto_combo' => $descontoCombo,
+            'item_pedido_desconto_promo_pedido' => $descontoPromocao,
             'item_pedido_desconto_cupom' => $descontoCupom,
             'item_pedido_valor' => $valor,
         ]);

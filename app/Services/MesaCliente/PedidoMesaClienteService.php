@@ -19,6 +19,7 @@ use App\Services\ItemSolicitado;
 use App\Services\LancamentoItemPedidoService;
 use App\Services\LinhaPrecificada;
 use App\Services\PrecificadorService;
+use App\Services\PromocaoDescontoPedidoService;
 use App\Services\Push\NotificadorGarcom;
 use App\Support\Push\EventoGarcom;
 use App\Support\TotaisPedido;
@@ -110,6 +111,10 @@ class PedidoMesaClienteService
             $item = $this->lancamento->gravar($pedido->id, $linha);
             $this->lancamento->gravarOferta($pedido->id, $item, $linha);
         }
+
+        // Desconto no Pedido pelo horário do envio do cliente. Mesa não tem
+        // forma de pagamento no pedido: promoção restrita a forma não vale.
+        app(PromocaoDescontoPedidoService::class)->vincularPorRegras($pedido, []);
 
         // Totais já no pendente: o garçom vê o valor do que vai aprovar.
         $totais = TotaisPedido::paraItens($pedido->item_pedido_pedido_id()->where('item_pedido_status', 'INSERIDO')->get(), null);
