@@ -43,6 +43,7 @@ use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\Url;
 use RuntimeException;
 
@@ -68,6 +69,11 @@ class AtenderMesa extends Page
 
     public int $sessaoId = 0;
 
+    /**
+     * Rodada sendo montada neste aparelho (guardada na sessão do navegador e
+     * na URL como ?rodada=). Travado: o envio usa este id.
+     */
+    #[Locked]
     public int $rascunhoId = 0;
 
     #[Url]
@@ -105,7 +111,8 @@ class AtenderMesa extends Page
         }
 
         $this->sessaoId = $sessaoMesa->id;
-        $this->rascunhoId = $this->servico()->rascunho($sessaoMesa, $this->usuario())->id;
+        $guardado = request()->integer('rodada') ?: (int) session($this->chaveRascunho());
+        $this->usarRascunho($this->servico()->rascunho($sessaoMesa, $this->usuario(), $guardado ?: null));
         $this->prontasAvisadas = $this->rodadasProntasIds();
         $this->avisosMesa = $this->chavesAvisosMesa();
     }
@@ -452,11 +459,52 @@ class AtenderMesa extends Page
             ->success()
             ->send();
 
-        $this->rascunhoId = $this->servico()->rascunho($this->sessao(), $this->usuario())->id;
+        $this->usarRascunho($this->servico()->rascunho($this->sessao(), $this->usuario()));
         // Celular vai para Rodadas; no desktop o painel volta à rodada nova (vazia).
         $this->aba = 'rodadas';
         $this->abaPainel = 'rodada';
         $this->itensCarrinho = [];
+    }
+
+    /**
+     * Rodadas com itens que este garçom montou na mesa e não enviou, fora a
+     * deste aparelho.
+     *
+     * @return Collection<int, Pedido>
+     */
+    public function rodadasEmMontagem(): Collection
+    {
+        return $this->servico()->rodadasEmMontagem($this->sessao(), $this->usuario(), $this->rascunhoId);
+    }
+
+    /** Traz para este aparelho uma rodada montada em outro (ou antes de trocar de login). */
+    public function continuarRodada(int $pedidoId): void
+    {
+        $rascunho = $this->rodadasEmMontagem()->firstWhere('id', $pedidoId);
+
+        if (! $rascunho) {
+            Notification::make()->title('Essa rodada já foi enviada ou não está mais em montagem.')->warning()->send();
+
+            return;
+        }
+
+        $this->editandoPedidoId = null;
+        $this->usarRascunho($rascunho);
+        $this->aba = 'pedir';
+        $this->abaPainel = 'rodada';
+        $this->itensCarrinho = [];
+    }
+
+    /** Rodada deste aparelho: fica na sessão do navegador para voltar a ela ao entrar de novo na mesa. */
+    private function usarRascunho(Pedido $rascunho): void
+    {
+        $this->rascunhoId = $rascunho->id;
+        session()->put($this->chaveRascunho(), $rascunho->id);
+    }
+
+    private function chaveRascunho(): string
+    {
+        return "garcom.rascunho_mesa.{$this->usuario()->id}.{$this->sessaoId}";
     }
 
     public function marcarEntregue(int $pedidoId): void

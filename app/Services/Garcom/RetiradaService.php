@@ -2,7 +2,6 @@
 
 namespace App\Services\Garcom;
 
-use App\Enums\MotivoCancelamentoEnum;
 use App\Enums\PedidoOrigemEnum;
 use App\Enums\StatusPedidoEnum;
 use App\Models\Cliente;
@@ -28,10 +27,10 @@ use RuntimeException;
 /**
  * Retirada atendida pelo garçom fora de sessão de mesa (pedido para levar).
  *
- * Parecido com a rodada de mesa (ver AtendimentoMesaService): o garçom monta
+ * Mesmo desenho da rodada de mesa (ver AtendimentoMesaService): o garçom monta
  * um rascunho INICIADO, com os itens gravados pelo PedidoProdutoSelector, e o
  * envio o confirma para ABERTO — reenviar depois de uma queda de rede vira
- * no-op. Diferente da mesa, o rascunho é por tela (id na URL), não por
+ * no-op. O rascunho é por aparelho (sessão do navegador + URL), não por
  * garçom: o mesmo login em dois aparelhos não junta dois clientes num pedido.
  * Sem taxa de serviço.
  */
@@ -43,19 +42,17 @@ class RetiradaService
     ) {}
 
     /**
-     * Rascunho de uma retirada sendo montada numa tela. O rascunho é da TELA,
-     * não do garçom: o mesmo login em dois aparelhos monta dois pedidos
-     * separados. $rascunhoId (vindo da URL da tela) retoma o rascunho depois
-     * de recarregar a página; sem ele — ou se não for mais um rascunho deste
-     * garçom — cria um novo.
+     * Rascunho de uma retirada sendo montada num aparelho. O rascunho é do
+     * APARELHO, não do garçom: o mesmo login em dois aparelhos monta dois
+     * pedidos separados. $rascunhoId (guardado pelo aparelho) retoma o
+     * rascunho; sem ele — ou se não for mais um rascunho deste garçom — cria
+     * um novo.
      */
     public function rascunho(User $garcom, ?int $rascunhoId = null): Pedido
     {
         if ($rascunhoId && $existente = $this->rascunhosDoGarcom($garcom)->whereKey($rascunhoId)->first()) {
             return $existente;
         }
-
-        $this->descartarRascunhosVaziosAntigos($garcom);
 
         return Pedido::create([
             'pedido_status' => StatusPedidoEnum::INICIADO->value,
@@ -88,27 +85,6 @@ class RetiradaService
             ->where('pedido_origem', PedidoOrigemEnum::GARCOM->value)
             ->where('pedido_status', StatusPedidoEnum::INICIADO->value)
             ->where('pedido_usuario_garcom_id', $garcom->id);
-    }
-
-    /**
-     * Cada tela nova abre um rascunho; os que ficaram sem nenhum item em
-     * turnos anteriores são cancelados para não acumular. Os do turno atual
-     * ficam: podem estar abertos em outro aparelho.
-     */
-    private function descartarRascunhosVaziosAntigos(User $garcom): void
-    {
-        [$inicioTurno] = JanelaOperacional::atual();
-
-        $this->rascunhosDoGarcom($garcom)
-            ->where('created_at', '<', $inicioTurno)
-            ->doesntHave('item_pedido_pedido_id')
-            ->get()
-            ->each(fn (Pedido $rascunho) => $rascunho->fill([
-                'pedido_status' => StatusPedidoEnum::CANCELADO->value,
-                'pedido_motivo_cancelamento' => MotivoCancelamentoEnum::OUTRO->value,
-                'pedido_motivo_cancelamento_observacao' => 'Rascunho de retirada vazio descartado.',
-                'pedido_datahora_cancelado' => Carbon::now(),
-            ])->save());
     }
 
     /**
