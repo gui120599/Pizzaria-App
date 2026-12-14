@@ -50,6 +50,8 @@ class Pedido extends Model
         'pedido_valor_desconto',
         'pedido_cupom_id',
         'pedido_valor_desconto_cupom',
+        'pedido_promocao_desconto_id',
+        'pedido_valor_desconto_promocao',
         'pedido_influenciador_ref_id',
         'pedido_valor_frete',
         'pedido_valor_total',
@@ -202,6 +204,12 @@ class Pedido extends Model
     public function cupom()
     {
         return $this->belongsTo(Cupom::class, 'pedido_cupom_id');
+    }
+
+    /** Promoção "Desconto no Pedido" que vale para este pedido (ver PromocaoDescontoPedidoService). */
+    public function promocaoDesconto()
+    {
+        return $this->belongsTo(PromocaoDescontoPedido::class, 'pedido_promocao_desconto_id')->withTrashed();
     }
 
     public function comissao()

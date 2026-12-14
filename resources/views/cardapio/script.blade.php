@@ -21,6 +21,7 @@
         'campanhasExigencia' => $campanhasExigencia ?? [],
         'promocoesCombo' => $promocoesCombo ?? [],
         'anunciosPromocoes' => $anunciosPromocoes ?? [],
+        'descontoPedido' => $descontoPedido ?? null,
         'leveTambem' => (object) ($leveTambem ?? []),
         'perguntasProdutos' => $perguntasProdutos,
         'perguntasCombos' => $perguntasCombos,

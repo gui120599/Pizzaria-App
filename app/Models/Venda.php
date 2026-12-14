@@ -34,6 +34,7 @@ class Venda extends Model
         'venda_imposto_nfe_percentual',
         'venda_valor_desconto',
         'venda_desconto_percentual',
+        'venda_promocao_desconto_id',
         'venda_valor_total',
         'venda_valor_pago',
         'venda_valor_troco',

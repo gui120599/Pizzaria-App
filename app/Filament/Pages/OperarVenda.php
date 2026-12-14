@@ -54,6 +54,7 @@ use App\Services\LancamentoItensVendaService;
 use App\Services\LancamentoPagamentosVendaService;
 use App\Services\Nfe\EmissaoNfeAutomaticaService;
 use App\Services\NfeIoService;
+use App\Services\PromocaoDescontoPedidoService;
 use App\Services\Stone\StoneRecebimentoService;
 use App\Services\TaxaServicoVendaService;
 use App\Services\VendaService;
@@ -421,6 +422,7 @@ class OperarVenda extends Page
             $produto->increment('produto_qtd_vendas');
         });
 
+        $this->reaplicarDescontoPedido();
         app(VendaService::class)->atualizarValoresdaVenda($this->vendaId);
         $this->limparCachesDoCarrinho();
     }
@@ -522,7 +524,10 @@ class OperarVenda extends Page
         // (não o valor total fixo) para que dobrar a quantidade dobre o
         // desconto correspondente, em vez de diluí-lo.
         $qtdAnterior = (float) $itemVenda->item_venda_quantidade;
-        $descontoPorUnidade = $qtdAnterior > 0 ? ((float) $itemVenda->item_venda_desconto / $qtdAnterior) : 0.0;
+        // O Desconto no Pedido não escala por unidade: sai aqui e é refeito
+        // sobre a linha nova (reaplicarDescontoPedido).
+        $descontoPromo = (float) $itemVenda->item_venda_desconto_promo_pedido;
+        $descontoPorUnidade = $qtdAnterior > 0 ? (((float) $itemVenda->item_venda_desconto - $descontoPromo) / $qtdAnterior) : 0.0;
         $desconto = round($descontoPorUnidade * $novaQtd, 2);
         // Adicional é cobrado pela própria quantidade (1 porção), não pela
         // quantidade do produto — soma cheio, sem escalar pela nova quantidade.
@@ -532,6 +537,7 @@ class OperarVenda extends Page
         $itemVenda->item_venda_quantidade = $novaQtd;
         $itemVenda->item_venda_quantidade_tributavel = $novaQtd;
         $itemVenda->item_venda_desconto = $desconto;
+        $itemVenda->item_venda_desconto_promo_pedido = 0;
         $itemVenda->item_venda_valor_base_calculo = $valorBase;
         $itemVenda->item_venda_valor = $valorBase;
         $itemVenda->item_venda_valor_icms = round($valorBase * $itemVenda->produto->produto_valor_percentual_icms / 100, 4);
@@ -540,6 +546,7 @@ class OperarVenda extends Page
         $itemVenda->item_venda_valor_total_tributos = $itemVenda->item_venda_valor_icms + $itemVenda->item_venda_valor_pis + $itemVenda->item_venda_valor_cofins;
         $itemVenda->save();
 
+        $this->reaplicarDescontoPedido();
         app(VendaService::class)->atualizarValoresdaVenda($this->vendaId);
         unset($this->itensCarrinho, $this->venda);
     }
@@ -587,6 +594,7 @@ class OperarVenda extends Page
 
         $this->aplicarDescontoNoItem($itemVenda, $novoDesconto);
 
+        $this->reaplicarDescontoPedido();
         app(VendaService::class)->atualizarValoresdaVenda($this->vendaId);
         unset($this->itensCarrinho, $this->venda);
     }
@@ -609,6 +617,7 @@ class OperarVenda extends Page
         $itemVenda->adicionaisItemVenda()->delete();
         $itemVenda->delete();
 
+        $this->reaplicarDescontoPedido();
         app(VendaService::class)->atualizarValoresdaVenda($this->vendaId);
         $this->limparCachesDoCarrinho();
     }
@@ -732,6 +741,8 @@ class OperarVenda extends Page
             $venda->save();
         });
 
+        // O automático incide sobre o que sobrou do desconto manual.
+        $this->reaplicarDescontoPedido();
         app(VendaService::class)->atualizarValoresdaVenda($this->vendaId);
         $this->limparCachesDoCarrinho();
     }
@@ -771,6 +782,7 @@ class OperarVenda extends Page
             $venda->save();
         });
 
+        $this->reaplicarDescontoPedido();
         app(VendaService::class)->atualizarValoresdaVenda($this->vendaId);
         $this->limparCachesDoCarrinho();
     }
@@ -1341,6 +1353,9 @@ class OperarVenda extends Page
                     $linha->item_venda_cortesia ? 'Cortesia desfeita.' : 'Cortesia concedida.',
                 );
 
+                // Cortesia sai da base do Desconto no Pedido (mínimo e rateio).
+                $this->reaplicarDescontoPedido();
+                app(VendaService::class)->atualizarValoresdaVenda($this->vendaId);
                 $this->limparCachesDoCarrinho();
             });
     }
@@ -1667,7 +1682,94 @@ class OperarVenda extends Page
         if ($this->opcaoPagamentoSelecionadaId && OpcoesPagamento::find($this->opcaoPagamentoSelecionadaId)?->ehHaverCliente()) {
             $this->valorPagamento = $this->haverDoCliente['limite'] ?? 0.0;
             $this->valorPagoPeloCliente = 0;
+
+            return;
         }
+
+        // Forma que o Desconto no Pedido não aceita: o desconto sai ao
+        // registrar, então o valor sugerido já é o restante sem ele.
+        if ($this->pagamentoEmEdicaoId === null) {
+            $semDesconto = round($this->valorRestante + ($this->avisoDescontoPedidoPagamento['valor'] ?? 0), 2);
+            $comDesconto = $this->valorRestante;
+            $atual = round((float) $this->valorPagamento, 2);
+
+            if (abs($atual - $comDesconto) < 0.005 || abs($atual - $semDesconto) < 0.005) {
+                $this->valorPagamento = $this->avisoDescontoPedidoPagamento ? $semDesconto : $comDesconto;
+            }
+        }
+    }
+
+    /**
+     * Desconto no Pedido da venda que não vale para a forma escolhida no
+     * modal de pagamento: ao registrar, ele sai e o total sobe.
+     *
+     * @return array{nome: string, valor: float, formas: string}|null
+     */
+    #[Computed]
+    public function avisoDescontoPedidoPagamento(): ?array
+    {
+        if (! $this->opcaoPagamentoSelecionadaId || ! $this->venda) {
+            return null;
+        }
+
+        $desconto = app(PromocaoDescontoPedidoService::class)->descontoDaVenda($this->venda);
+        $promocao = $desconto['promocao'];
+
+        if (! $promocao || $desconto['total'] <= 0 || $promocao->pagamentoAceito([(int) $this->opcaoPagamentoSelecionadaId])) {
+            return null;
+        }
+
+        return ['nome' => $promocao->pdp_nome, 'valor' => $desconto['total'], 'formas' => $promocao->textoPagamentos()];
+    }
+
+    /**
+     * Desconto no Pedido da venda (linhas avulsas do caixa) para o resumo.
+     *
+     * @return array{nome: string, valor: float}|null
+     */
+    #[Computed]
+    public function descontoPedidoDaVenda(): ?array
+    {
+        $desconto = app(PromocaoDescontoPedidoService::class)->descontoDaVenda($this->venda);
+
+        return $desconto['promocao'] && $desconto['total'] > 0
+            ? ['nome' => $desconto['promocao']->pdp_nome, 'valor' => $desconto['total']]
+            : null;
+    }
+
+    /** Refaz o Desconto no Pedido nas linhas avulsas (ver PromocaoDescontoPedidoService::reaplicarNaVenda). */
+    private function reaplicarDescontoPedido(): void
+    {
+        $venda = $this->vendaId ? Venda::find($this->vendaId) : null;
+
+        if ($venda) {
+            app(PromocaoDescontoPedidoService::class)->reaplicarNaVenda($venda);
+        }
+
+        unset($this->descontoPedidoDaVenda, $this->avisoDescontoPedidoPagamento);
+    }
+
+    /**
+     * Forma que o Desconto no Pedido não aceita: o desconto sai antes de
+     * gravar o pagamento e o total da venda sobe.
+     */
+    private function tirarDescontoPedidoSeFormaNaoAceita(Venda $venda, OpcoesPagamento $opcaoPagamento): Venda
+    {
+        if (! $venda->venda_promocao_desconto_id) {
+            return $venda;
+        }
+
+        app(PromocaoDescontoPedidoService::class)->reaplicarNaVenda($venda, [$opcaoPagamento->id]);
+
+        if ($venda->refresh()->venda_promocao_desconto_id) {
+            return $venda;
+        }
+
+        app(VendaService::class)->atualizarValoresdaVenda($venda->id);
+        $this->limparCachesDoCarrinho();
+        unset($this->valorRestante, $this->descontoPedidoDaVenda, $this->avisoDescontoPedidoPagamento);
+
+        return $venda->refresh();
     }
 
     /** A escolha só aparece para forma que permite Stone com maquininha Connect cadastrada; fora disso, sempre manual. */
@@ -2143,10 +2245,13 @@ class OperarVenda extends Page
                 return;
             }
 
+            $venda = $this->tirarDescontoPedidoSeFormaNaoAceita($venda, $opcaoPagamento);
             $this->iniciarCobrancaStone($opcaoPagamento, $venda);
 
             return;
         }
+
+        $venda = $this->tirarDescontoPedidoSeFormaNaoAceita($venda, $opcaoPagamento);
 
         if ($opcaoPagamento->opcaopag_carteira_influenciador) {
             $this->registrarPagamentoCarteira($venda, $opcaoPagamento);
@@ -2528,7 +2633,10 @@ class OperarVenda extends Page
         $vendaId = $pagamento->pg_venda_venda_id;
         $pagamento->delete();
 
+        // Sem o pagamento, o Desconto no Pedido pode voltar (ex.: saiu o cartão).
+        $this->reaplicarDescontoPedido();
         app(VendaService::class)->atualizarValoresdaVenda($vendaId);
+        $this->limparCachesDoCarrinho();
         $this->recarregarPagamentos();
     }
 

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Enums\CanalPromocaoDescontoEnum;
 use App\Enums\MotivoAprovacaoMesaEnum;
 use App\Enums\PedidoOrigemEnum;
 use App\Enums\ProdutoTipoEnum;
@@ -12,6 +13,7 @@ use App\Models\Mesa;
 use App\Models\MesaParticipante;
 use App\Models\Pedido;
 use App\Models\Produto;
+use App\Models\PromocaoDescontoPedido;
 use App\Models\User;
 use App\Services\Garcom\AtendimentoMesaService;
 use App\Services\ItemSolicitado;
@@ -203,6 +205,18 @@ class PedidoMesaClienteServiceTest extends TestCase
     }
 
     /** @param  list<ItemSolicitado>  $itens */
+    public function test_rodada_do_qr_recebe_o_desconto_no_pedido_do_canal_mesa_qr(): void
+    {
+        config(['pizzaria.mesa_cliente.aprovacao_primeiro_pedido' => 'off']);
+        $promocao = PromocaoDescontoPedido::factory()->percentual(10)->nosCanais(CanalPromocaoDescontoEnum::MESA_QR)->create();
+        $participante = $this->participante();
+
+        $pedido = $this->enviar($participante, [new ItemSolicitado($this->produto('Refrigerante', 8.00)->id, 5)]);
+
+        $this->assertSame($promocao->id, $pedido->pedido_promocao_desconto_id);
+        $this->assertSame('36.00', $pedido->pedido_valor_total);
+    }
+
     private function enviar(MesaParticipante $participante, array $itens): Pedido
     {
         return app(PedidoMesaClienteService::class)->enviar($participante, $itens, (string) Str::uuid());

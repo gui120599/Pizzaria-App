@@ -24,12 +24,12 @@
     "src": "node_modules/boxicons/fonts/boxicons.woff2"
   },
   "resources/css/app.css": {
-    "file": "assets/app-CgJyOsil.css",
+    "file": "assets/app-CqvXFALD.css",
     "src": "resources/css/app.css",
     "isEntry": true
   },
   "resources/css/cardapio.css": {
-    "file": "assets/cardapio-BcJ_ZyKI.css",
+    "file": "assets/cardapio-B02Mcxg2.css",
     "src": "resources/css/cardapio.css",
     "isEntry": true
   },
@@ -58,7 +58,7 @@
     ]
   },
   "resources/js/cardapio/index.js": {
-    "file": "assets/index-BmOKTtDi.js",
+    "file": "assets/index-CNtZyA6K.js",
     "name": "index",
     "src": "resources/js/cardapio/index.js",
     "isEntry": true,

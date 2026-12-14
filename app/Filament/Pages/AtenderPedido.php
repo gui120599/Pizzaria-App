@@ -3,6 +3,7 @@
 namespace App\Filament\Pages;
 
 use App\Enums\AcaoAutorizadaEnum;
+use App\Enums\CanalPromocaoDescontoEnum;
 use App\Enums\PedidoOrigemEnum;
 use App\Enums\StatusPedidoEnum;
 use App\Enums\StonePedidoModo;
@@ -30,6 +31,7 @@ use App\Models\Produto;
 use App\Models\PromocaoAdicional;
 use App\Models\PromocaoAdicionalOferta;
 use App\Models\PromocaoAdicionalRegra;
+use App\Models\PromocaoDescontoPedido;
 use App\Models\PromocaoRelampago;
 use App\Models\StonePedido;
 use App\Services\ClienteResolverService;
@@ -44,6 +46,7 @@ use App\Services\PagamentosCombinadosService;
 use App\Services\PrecificadorService;
 use App\Services\PromocaoAdicionalService;
 use App\Services\PromocaoCombo\PromocaoComboService;
+use App\Services\PromocaoDescontoPedidoService;
 use App\Services\PromocaoRelampagoService;
 use App\Services\Stone\StoneRecebimentoService;
 use App\Services\TotaisPedidoService;
@@ -158,6 +161,14 @@ class AtenderPedido extends Page
 
     /** Quem chamou persistir() (save ou salvarECobrar): é refeito depois da confirmação da relâmpago. */
     public string $salvarOrigem = 'save';
+
+    /**
+     * Pedido novo: o atendente confirmou que o Desconto no Pedido da prévia
+     * não vale para a forma de pagamento escolhida. A partir daí a prévia
+     * considera as formas escolhidas (sem desconto, ou o de outra promoção
+     * que aceite essa forma).
+     */
+    public bool $descontoPedidoPelaForma = false;
 
     /** Fotografia do formulário no último salvamento — base de "alterações não salvas" (ver formularioSujo()). */
     public string $estadoSalvo = '';
@@ -423,6 +434,18 @@ class AtenderPedido extends Page
             'item_pedido_desconto' => $item['desconto'] ?? 0,
         ]));
 
+        // Pedido novo com Desconto no Pedido (ex.: 5%): prévia como uma linha
+        // sintética, como a do cupom. Em edição ele já está rateado nas linhas.
+        $previaDesconto = $this->previaDescontoPedido()['total'];
+
+        if ($previaDesconto > 0) {
+            $linhas->push(new ItensPedido([
+                'item_pedido_valor' => -$previaDesconto,
+                'item_pedido_desconto' => 0,
+                'item_pedido_desconto_promo_pedido' => $previaDesconto,
+            ]));
+        }
+
         // Pedido novo com cupom: prévia do desconto como uma linha sintética (o
         // líquido cai e o desconto sobe pelo mesmo valor). Em edição o cupom já
         // está rateado nas linhas gravadas.
@@ -448,8 +471,212 @@ class AtenderPedido extends Page
         $cupom = Cupom::find($this->cupomId);
 
         return $cupom
-            ? app(CupomService::class)->calcularDesconto($cupom, round((float) collect($this->itensCarrinho)->sum('valor'), 2))
+            ? app(CupomService::class)->calcularDesconto($cupom, $this->baseDoCupomNaPrevia())
             : 0.0;
+    }
+
+    /** Base do cupom no pedido novo: com "acumula", o que sobra depois do Desconto no Pedido. */
+    private function baseDoCupomNaPrevia(): float
+    {
+        $soma = round((float) collect($this->itensCarrinho)->sum('valor'), 2);
+        $previa = $this->previaDescontoPedido(semCupom: true);
+
+        return app(PromocaoDescontoPedidoService::class)->baseParaCupom($previa['promocao'], $soma, $previa['total']);
+    }
+
+    /**
+     * Desconto no Pedido previsto para o pedido novo. A forma de pagamento
+     * não entra aqui (o total mostrado já tem o desconto); o salvar confere a
+     * forma e pede confirmação para seguir sem ele.
+     *
+     * @return array{promocao: ?PromocaoDescontoPedido, total: float}
+     */
+    public function previaDescontoPedido(bool $semCupom = false): array
+    {
+        if ($this->pedidoId !== null || $this->itensCarrinho === []) {
+            return ['promocao' => null, 'total' => 0.0];
+        }
+
+        $previa = app(PromocaoDescontoPedidoService::class)->previa(
+            CanalPromocaoDescontoEnum::ATENDENTE,
+            filled($this->entregaPagamentoData['opcaoEntregaId'] ?? null) ? (int) $this->entregaPagamentoData['opcaoEntregaId'] : null,
+            $this->descontoPedidoPelaForma ? $this->formasDePagamentoEscolhidas() : null,
+            $this->linhasDescontoDaPrevia(),
+            ! $semCupom && $this->cupomId !== null,
+        );
+
+        return ['promocao' => $previa['promocao'], 'total' => $previa['total']];
+    }
+
+    /**
+     * Linhas da prévia (pedido novo) no formato do PromocaoDescontoPedidoService.
+     *
+     * @return array<int|string, array{base: float, produtos: list<int>, em_promocao: bool}>
+     */
+    private function linhasDescontoDaPrevia(): array
+    {
+        $linhas = [];
+
+        foreach ($this->itensCarrinho as $chave => $item) {
+            $linha = PromocaoDescontoPedidoService::linhaDoItem(new ItensPedido([
+                'item_pedido_produto_id' => $item['produto_id'] ?? null,
+                'item_pedido_quantidade' => $item['quantidade'] ?? 1,
+                'item_pedido_valor' => $item['valor'] ?? 0,
+                'item_pedido_desconto' => round((float) ($item['desconto'] ?? 0) - (float) ($item['desconto_combo'] ?? 0), 2),
+                'item_pedido_desconto_combo' => $item['desconto_combo'] ?? 0,
+                'item_pedido_promocao_id' => $item['promocao_id'] ?? null,
+                'item_pedido_promocao_adicional_regra_id' => $item['promocao_adicional_regra_id'] ?? null,
+                'item_pedido_sabores' => $item['sabores'] ?? null,
+                'item_pedido_cortesia' => (bool) ($item['cortesia'] ?? false),
+            ]));
+
+            if ($linha === null) {
+                continue;
+            }
+
+            // Brinde da Promoção Adicional escolhido na prévia.
+            if (! empty($item['oferta_id'])) {
+                $linha['em_promocao'] = true;
+            }
+
+            $linhas[$chave] = $linha;
+        }
+
+        return $linhas;
+    }
+
+    /**
+     * O Desconto no Pedido não vale para a forma de pagamento (ou fiado) ou
+     * para a opção de entrega escolhidas: no pedido novo, o da prévia; na
+     * edição, o vinculado ao pedido (só enquanto ainda tem valor nas linhas).
+     *
+     * @return array{nome: string, motivo: string, valor: float}|null
+     */
+    private function descontoPedidoForaDasRegras(): ?array
+    {
+        $fiado = (bool) ($this->entregaPagamentoData['fiado'] ?? false);
+        $formas = $this->formasDePagamentoEscolhidas();
+        $entrega = filled($this->entregaPagamentoData['opcaoEntregaId'] ?? null) ? (int) $this->entregaPagamentoData['opcaoEntregaId'] : null;
+
+        if ($this->pedidoId === null) {
+            $previa = $this->previaDescontoPedido();
+            $promocao = $previa['promocao'];
+            $valor = $previa['total'];
+        } else {
+            $pedido = Pedido::find($this->pedidoId);
+            $promocao = $pedido?->pedido_promocao_desconto_id
+                ? PromocaoDescontoPedido::withTrashed()->with('opcoesPagamento')->find($pedido->pedido_promocao_desconto_id)
+                : null;
+            $valor = (float) ($pedido?->pedido_valor_desconto_promocao ?? 0);
+        }
+
+        if (! $promocao || $valor <= 0) {
+            return null;
+        }
+
+        if (! $promocao->pagamentoAceito($formas)) {
+            return [
+                'nome' => $promocao->pdp_nome,
+                'motivo' => $fiado ? 'não vale para pedido fiado / a prazo' : 'só vale para pagamento em '.$promocao->textoPagamentos(),
+                'valor' => $valor,
+            ];
+        }
+
+        if (! $promocao->valeNaEntrega($entrega)) {
+            return ['nome' => $promocao->pdp_nome, 'motivo' => 'não vale para esta opção de entrega', 'valor' => $valor];
+        }
+
+        return null;
+    }
+
+    /**
+     * Linha do Desconto no Pedido no resumo financeiro (dentro de "Desconto"):
+     * a prévia no pedido novo, o gravado na edição.
+     *
+     * @return array{nome: string, valor: float, aviso: ?string}|null
+     */
+    #[Computed]
+    public function descontoPedidoNoResumo(): ?array
+    {
+        if ($this->pedidoId === null) {
+            $previa = $this->previaDescontoPedido();
+            $promocao = $previa['promocao'];
+            $valor = $previa['total'];
+        } else {
+            $pedido = Pedido::with('promocaoDesconto.opcoesPagamento')->find($this->pedidoId);
+            $promocao = $pedido?->promocaoDesconto;
+            $valor = (float) ($pedido?->pedido_valor_desconto_promocao ?? 0);
+        }
+
+        if (! $promocao || $valor <= 0) {
+            return null;
+        }
+
+        return [
+            'nome' => $promocao->pdp_nome,
+            'valor' => $valor,
+            'aviso' => $promocao->restringePagamento() ? 'Vale só para pagamento em '.$promocao->textoPagamentos().'.' : null,
+        ];
+    }
+
+    /**
+     * Formas de pagamento escolhidas na tela; fiado = nenhuma.
+     *
+     * @return list<int>
+     */
+    private function formasDePagamentoEscolhidas(): array
+    {
+        if ($this->entregaPagamentoData['fiado'] ?? false) {
+            return [];
+        }
+
+        return collect($this->entregaPagamentoData['pagamentos'] ?? [])
+            ->pluck('opcaoPagamentoId')->filter()->map(fn ($id): int => (int) $id)->values()->all();
+    }
+
+    /** Confirmação: o pedido segue sem o Desconto no Pedido e o salvar é refeito. */
+    public function confirmarSemDescontoPedidoAction(): Action
+    {
+        return Action::make('confirmarSemDescontoPedido')
+            ->modalHeading('Desconto no pedido')
+            ->modalIcon(Heroicon::OutlinedExclamationTriangle)
+            ->modalIconColor('warning')
+            ->modalDescription(fn (array $arguments): string => sprintf(
+                'O desconto "%s" (R$ %s) %s. O total será recalculado sem ele. Deseja prosseguir?',
+                $arguments['nome'] ?? '',
+                number_format((float) ($arguments['valor'] ?? 0), 2, ',', '.'),
+                $arguments['motivo'] ?? '',
+            ))
+            ->modalWidth('md')
+            ->modalSubmitActionLabel('Prosseguir sem o desconto')
+            ->modalCancelActionLabel('Voltar e trocar')
+            ->color('warning')
+            ->action(function (array $arguments): void {
+                $this->tirarDescontoPedido();
+
+                ($arguments['depois'] ?? 'save') === 'salvarECobrar' ? $this->salvarECobrar() : $this->save();
+            });
+    }
+
+    /** Tira o Desconto no Pedido: da prévia (pedido novo) ou do pedido gravado (edição). */
+    private function tirarDescontoPedido(): void
+    {
+        if ($this->pedidoId === null) {
+            $this->descontoPedidoPelaForma = true;
+            unset($this->resumoTotais, $this->totalPreview, $this->descontoPedidoNoResumo);
+            $this->ajustarPagamentosAoTotal();
+
+            return;
+        }
+
+        DB::transaction(function (): void {
+            $pedido = Pedido::whereKey($this->pedidoId)->lockForUpdate()->firstOrFail();
+            app(PromocaoDescontoPedidoService::class)->vincular($pedido, null);
+            app(TotaisPedidoService::class)->recalcular($pedido, inclusiveRascunho: true);
+        });
+
+        $this->aposMudarCortesia();
+        $this->ajustarPagamentosAoTotal();
     }
 
     /** Cupom editável: pedido novo, ou em edição ainda sem venda e fora do modo leitura. */
@@ -478,8 +705,11 @@ class AtenderPedido extends Page
 
         try {
             if ($this->pedidoId === null) {
-                $base = round((float) collect($this->itensCarrinho)->sum('valor'), 2);
-                $resultado = app(CupomService::class)->validar($this->cupomCodigo, $base, $cliente);
+                $resultado = app(CupomService::class)->validar($this->cupomCodigo, $this->baseDoCupomNaPrevia(), $cliente);
+
+                // "Vale o maior": cupom menor que o Desconto no Pedido é recusado.
+                $previa = $this->previaDescontoPedido(semCupom: true);
+                app(PromocaoDescontoPedidoService::class)->exigirCupomMaior($previa['promocao'], $previa['total'], $resultado['valor_desconto']);
 
                 $this->cupomId = $resultado['cupom']->id;
                 $this->cupomCodigo = $resultado['cupom']->cupom_codigo;
@@ -492,7 +722,7 @@ class AtenderPedido extends Page
             return;
         }
 
-        unset($this->resumoTotais);
+        unset($this->resumoTotais, $this->descontoPedidoNoResumo);
         Notification::make()->title('Cupom aplicado')->success()->send();
     }
 
@@ -536,9 +766,16 @@ class AtenderPedido extends Page
             $cupom = Cupom::where('cupom_codigo', Cupom::normalizarCodigo($this->cupomCodigo))->first()
                 ?? throw new CupomInvalidoException('Cupom não encontrado.');
 
-            // A base é o valor dos itens antes do cupom (a validação confere o pedido mínimo).
-            $base = round((float) ItensPedido::where('item_pedido_pedido_id', $pedido->id)->where('item_pedido_status', 'INSERIDO')
-                ->selectRaw('COALESCE(SUM(item_pedido_valor + item_pedido_desconto_cupom), 0) as base')->value('base'), 2);
+            // A base é o valor dos itens antes do cupom e do Desconto no Pedido;
+            // com "acumula", o cupom incide sobre o que sobra do automático.
+            $soma = round((float) ItensPedido::where('item_pedido_pedido_id', $pedido->id)->where('item_pedido_status', 'INSERIDO')
+                ->selectRaw('COALESCE(SUM(item_pedido_valor + item_pedido_desconto_cupom + item_pedido_desconto_promo_pedido), 0) as base')->value('base'), 2);
+            $servicoDesconto = app(PromocaoDescontoPedidoService::class);
+            $promocaoDesconto = $pedido->promocaoDesconto()->with('opcoesPagamento')->first();
+            $automatico = $servicoDesconto->descontoSemCupom($pedido);
+            $base = $servicoDesconto->baseParaCupom($promocaoDesconto, $soma, $automatico);
+
+            $servicoDesconto->exigirCupomMaior($promocaoDesconto, $automatico, app(CupomService::class)->calcularDesconto($cupom, $base));
 
             // Trocar por outro cupom: o pedido atual não pode contar contra o limite do novo.
             app(CupomService::class)->consumir($cupom, $base, $cliente, ignorarPedidoId: $pedido->id);
@@ -725,6 +962,14 @@ class AtenderPedido extends Page
             return null;
         }
 
+        // Desconto no Pedido que não vale para a forma de pagamento ou a
+        // entrega escolhidas: o atendente confirma seguir sem ele.
+        if (($descontoFora = $this->descontoPedidoForaDasRegras()) !== null) {
+            $this->mountAction('confirmarSemDescontoPedido', $descontoFora + ['depois' => $this->salvarOrigem]);
+
+            return null;
+        }
+
         $bloqueios = $this->verificarEstoque();
         if ($bloqueios !== []) {
             $this->notificarErro(implode(' | ', $bloqueios), titulo: 'Estoque insuficiente');
@@ -781,11 +1026,15 @@ class AtenderPedido extends Page
                 if ($souNovo) {
                     // Antes do cupom: ele incide sobre o líquido do combo.
                     app(PromocaoComboService::class)->reaplicar($pedido);
+
+                    // Desconto no Pedido pelas formas de pagamento escolhidas
+                    // (a forma que não vale já foi confirmada pelo atendente).
+                    app(PromocaoDescontoPedidoService::class)->vincularPorRegras($pedido, $this->formasDePagamentoEscolhidas());
                 }
 
                 if ($souNovo && $this->cupomId !== null) {
                     $cupom = Cupom::findOrFail($this->cupomId);
-                    $base = round((float) collect($this->itensCarrinho)->sum('valor'), 2);
+                    $base = $this->baseDoCupomNaPrevia();
 
                     app(CupomService::class)->consumir($cupom, $base, $clienteId ? Cliente::find($clienteId) : null);
                     app(CupomPedidoService::class)->aplicar($pedido, $cupom);
@@ -846,6 +1095,7 @@ class AtenderPedido extends Page
         // Pedido novo gravado sem sair da tela (Salvar e cobrar): o carrinho passa a
         // refletir as linhas do banco e o formulário vira o estado salvo.
         $this->itensCarrinho = $this->carregarItensDoBanco($pedido->id);
+        $this->descontoPedidoPelaForma = false;
         $this->statusSelecionado = $pedido->pedido_status;
         $this->enderecoEntregaCarregado = $pedido->pedido_endereco_entrega;
         $this->estadoSalvo = $this->impressaoDoFormulario();

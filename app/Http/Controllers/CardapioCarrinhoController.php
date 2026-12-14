@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Enums\CanalLancamentoEnum;
+use App\Enums\CanalPromocaoDescontoEnum;
 use App\Exceptions\ComboSaboresInvalidoException;
 use App\Exceptions\ItemIndisponivelException;
 use App\Exceptions\PerguntaNaoRespondidaException;
@@ -14,12 +15,14 @@ use App\Services\PrecificadorService;
 use App\Services\PromocaoCombo\AplicacaoCombo;
 use App\Services\PromocaoCombo\PendenciaCombo;
 use App\Services\PromocaoCombo\PromocaoComboService;
+use App\Services\PromocaoDescontoPedidoService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 /**
  * Prévia da sacola do cardápio calculada no servidor: as promoções combo
- * fechadas, o desconto de cada linha e o que falta para fechar outro combo.
+ * fechadas, o desconto de cada linha, o que falta para fechar outro combo e
+ * o Desconto no Pedido (ex.: 5%) previsto.
  * O navegador só exibe; o checkout recalcula tudo do zero.
  */
 class CardapioCarrinhoController extends Controller
@@ -52,8 +55,11 @@ class CardapioCarrinhoController extends Controller
         $opcaoPagamentoId = $request->integer('opcao_pagamento_id') ?: null;
 
         try {
-            $previas = $precificador->noContextoMesa(fn (): array => collect($request->itens)
+            $linhas = $precificador->noContextoMesa(fn (): array => collect($request->itens)
                 ->map(fn (array $item): LinhaPrecificada => $lancamento->precificar(ItemSolicitado::doCarrinho($item), $canal, $opcaoPagamentoId))
+                ->all(), $mesa);
+
+            $previas = collect($linhas)
                 ->map(function (LinhaPrecificada $linha) {
                     $previa = $linha->previa();
                     // Brinde aceito conta como "linha com Promoção Adicional" (ver PromocaoComboService::linha()).
@@ -62,7 +68,7 @@ class CardapioCarrinhoController extends Controller
                     return $previa;
                 })
                 ->mapWithKeys(fn ($previa, int $indice): array => [(string) $indice => $previa])
-                ->all(), $mesa);
+                ->all();
         } catch (ItemIndisponivelException|ComboSaboresInvalidoException|PerguntaNaoRespondidaException|PromocaoIndisponivelException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
@@ -70,6 +76,7 @@ class CardapioCarrinhoController extends Controller
         $plano = $combos->planejar($previas, opcaoEntregaId: $request->integer('opcao_entrega_id') ?: null, ehMesa: $mesa);
 
         return response()->json([
+            'desconto_pedido' => $this->descontoPedido($linhas, $plano->descontoPorLinha(), $mesa, $request->integer('opcao_entrega_id') ?: null, $opcaoPagamentoId),
             'desconto' => $plano->descontoTotalCentavos() / 100,
             'linhas' => array_map(fn (int $centavos): float => $centavos / 100, $plano->descontoPorLinha()),
             'aplicacoes' => array_map(fn (AplicacaoCombo $aplicacao): array => [
@@ -92,5 +99,43 @@ class CardapioCarrinhoController extends Controller
                 ),
             ], $plano->pendencias),
         ]);
+    }
+
+    /**
+     * Desconto no Pedido previsto para a sacola. Sem forma de pagamento
+     * escolhida, a promoção restrita aparece (o checkout confere). O cupom
+     * fica com o navegador: com "substitui"/"vale o maior" ele esconde esta
+     * linha quando há cupom aplicado; o checkout aplica a regra de verdade.
+     *
+     * @param  list<LinhaPrecificada>  $linhas
+     * @param  array<int|string, int>  $comboPorLinha
+     * @return array{promocao_id: int, nome: string, texto: string, valor: float, falta_para_minimo: ?float, modo_cupom: string, pagamentos: string}|null
+     */
+    private function descontoPedido(array $linhas, array $comboPorLinha, bool $mesa, ?int $opcaoEntregaId, ?int $opcaoPagamentoId): ?array
+    {
+        $servico = app(PromocaoDescontoPedidoService::class);
+
+        $previa = $servico->previa(
+            $mesa ? CanalPromocaoDescontoEnum::MESA_QR : CanalPromocaoDescontoEnum::CARDAPIO,
+            $mesa ? null : $opcaoEntregaId,
+            $opcaoPagamentoId ? [$opcaoPagamentoId] : null,
+            PromocaoDescontoPedidoService::linhasDaPrevia($linhas, $comboPorLinha),
+        );
+
+        $promocao = $previa['promocao'];
+
+        if (! $promocao) {
+            return null;
+        }
+
+        return [
+            'promocao_id' => $promocao->id,
+            'nome' => $promocao->pdp_nome,
+            'texto' => $promocao->textoDesconto(),
+            'valor' => $previa['total'],
+            'falta_para_minimo' => $previa['falta_para_minimo'],
+            'modo_cupom' => $promocao->pdp_modo_cupom->value,
+            'pagamentos' => $promocao->textoPagamentos(),
+        ];
     }
 }

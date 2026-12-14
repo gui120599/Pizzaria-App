@@ -110,6 +110,11 @@ class PedidoInfolist
                         ->visible(fn (Pedido $record): bool => $record->getAttribute('pedido_cupom_id') !== null)
                         ->state(fn (Pedido $record): string => ($record->cupom?->cupom_codigo ?? '#'.$record->pedido_cupom_id)
                             .' (− '.Number::currency((float) $record->pedido_valor_desconto_cupom, 'BRL', 'pt_BR').')'),
+                    TextEntry::make('promocao_desconto_resumo')
+                        ->label('Desconto no pedido')
+                        ->visible(fn (Pedido $record): bool => (float) $record->getAttribute('pedido_valor_desconto_promocao') > 0)
+                        ->state(fn (Pedido $record): string => ($record->promocaoDesconto?->pdp_nome ?? 'Promoção')
+                            .' (− '.Number::currency((float) $record->pedido_valor_desconto_promocao, 'BRL', 'pt_BR').')'),
                     TextEntry::make('pedido_valor_frete')->label('Entrega')->money('BRL'),
                     TextEntry::make('pedido_valor_total')->label('Valor do pedido')->money('BRL')->weight('bold'),
                 ]),

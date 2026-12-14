@@ -45,9 +45,20 @@
         <span><i class='bx bxs-purchase-tag' aria-hidden="true"></i> Descontos de promoção</span>
         <span class="num" x-text="'− ' + $store.cart.formatar($store.cart.totalDesconto - $store.cart.comboDesconto)"></span>
     </div>
+    {{-- Desconto no Pedido (ex.: 5%): prévia do servidor; "faltam R$ X" abaixo do mínimo. --}}
+    <div x-show="$store.cart.descontoPedido > 0" x-cloak class="flex justify-between gap-3 text-sm font-semibold text-manjericao">
+        <span class="min-w-0"><i class='bx bxs-discount' aria-hidden="true"></i> <span x-text="$store.cart.descontoPedidoPrevia?.nome"></span></span>
+        <span class="num shrink-0" x-text="'− ' + $store.cart.formatar($store.cart.descontoPedido)"></span>
+    </div>
+    <template x-if="$store.cart.descontoPedidoPrevia?.falta_para_minimo > 0">
+        <p class="flex items-center gap-2 rounded-xl border border-manjericao/30 bg-manjericao/5 px-3 py-2 text-[13px]">
+            <i class='bx bxs-discount text-lg text-manjericao' aria-hidden="true"></i>
+            <span>Faltam <b class="num" x-text="$store.cart.formatar($store.cart.descontoPedidoPrevia.falta_para_minimo)"></b> para ganhar <b x-text="$store.cart.descontoPedidoPrevia.texto"></b></span>
+        </p>
+    </template>
     <div class="flex items-baseline justify-between">
         <span class="font-semibold">Total</span>
-        <span class="num text-xl font-bold" x-text="$store.cart.formatar($store.cart.total)"></span>
+        <span class="num text-xl font-bold" x-text="$store.cart.formatar($store.cart.totalComDescontoPedido)"></span>
     </div>
     @unless ($mesaCliente)
         <p class="text-xs text-farinha">Taxa de entrega calculada na próxima etapa.</p>

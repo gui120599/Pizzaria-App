@@ -114,6 +114,7 @@
             @forelse ($promocoesAba as $promo)
                 @php
                     $selo = match ($promo['tipo']) {
+                        'desconto' => ['Desconto', 'bxs-discount', 'bg-green-600'],
                         'relampago' => ['Relâmpago', 'bxs-bolt', 'bg-red-600'],
                         'adicional' => ['Leve +', 'bxs-gift', 'bg-pink-600'],
                         default => ['Combo', 'bxs-layer', 'bg-emerald-600'],
@@ -150,7 +151,7 @@
                             </div>
                         @endif
                     </div>
-                    <div class="grid grid-cols-1 sm:grid-cols-2 border-t border-gray-100 dark:border-white/10 divide-y sm:divide-y-0 divide-gray-100 dark:divide-white/10">
+                    <div @class(['grid grid-cols-1 sm:grid-cols-2 border-t border-gray-100 dark:border-white/10 divide-y sm:divide-y-0 divide-gray-100 dark:divide-white/10', 'hidden' => $promo['produtos'] === []])>
                         @foreach ($promo['produtos'] as $produtoPromo)
                             <button type="button" wire:key="promo-{{ $promo['chave'] }}-{{ $produtoPromo['id'] }}"
                                     wire:click="selecionarProduto({{ $produtoPromo['id'] }})"

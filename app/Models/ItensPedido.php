@@ -34,6 +34,7 @@ class ItensPedido extends Model
         'item_pedido_desconto_unitario',
         'item_pedido_desconto_cupom',
         'item_pedido_desconto_combo',
+        'item_pedido_desconto_promo_pedido',
         'item_pedido_valor_adicionais',
         'item_pedido_valor',
         'item_pedido_observacao',
@@ -296,32 +297,38 @@ class ItensPedido extends Model
             $linha['valor'] = 0.0;
         }
 
-        // Partes do combo e do cupom já rateadas nesta linha saem do valor
-        // cobrado (cortesia não tem parte). PromocaoComboService e
+        // Partes do combo, do Desconto no Pedido e do cupom já rateadas nesta
+        // linha saem do valor cobrado (cortesia não tem parte).
+        // PromocaoComboService, PromocaoDescontoPedidoService e
         // CupomPedidoService redistribuem em seguida, nessa ordem.
         $descontoCombo = $this->item_pedido_cortesia
             ? 0.0
             : min((float) $this->item_pedido_desconto_combo, max(0.0, $linha['valor']));
+        $descontoPromocao = $this->item_pedido_cortesia
+            ? 0.0
+            : min((float) $this->item_pedido_desconto_promo_pedido, max(0.0, $linha['valor'] - $descontoCombo));
         $descontoCupom = $this->item_pedido_cortesia
             ? 0.0
-            : min((float) $this->item_pedido_desconto_cupom, max(0.0, $linha['valor'] - $descontoCombo));
+            : min((float) $this->item_pedido_desconto_cupom, max(0.0, $linha['valor'] - $descontoCombo - $descontoPromocao));
 
         $this->item_pedido_valor_unitario = $linha['valor_unitario'];
         $this->item_pedido_desconto = $linha['desconto'];
         $this->item_pedido_desconto_combo = $descontoCombo;
+        $this->item_pedido_desconto_promo_pedido = $descontoPromocao;
         $this->item_pedido_desconto_cupom = $descontoCupom;
         $this->item_pedido_valor_adicionais = $linha['adicionais'];
-        $this->item_pedido_valor = round($linha['valor'] - $descontoCombo - $descontoCupom, 2);
+        $this->item_pedido_valor = round($linha['valor'] - $descontoCombo - $descontoPromocao - $descontoCupom, 2);
 
         return $this;
     }
 
     /**
      * Desconto da linha na venda e na NFC-e: o comercial (promoção), a parte
-     * da promoção combo e a do cupom. `item_pedido_valor` já é líquido das três.
+     * da promoção combo, a do Desconto no Pedido e a do cupom.
+     * `item_pedido_valor` já é líquido de todas.
      */
     public function descontoTotal(): float
     {
-        return round((float) $this->item_pedido_desconto + (float) $this->item_pedido_desconto_combo + (float) $this->item_pedido_desconto_cupom, 2);
+        return round((float) $this->item_pedido_desconto + (float) $this->item_pedido_desconto_combo + (float) $this->item_pedido_desconto_promo_pedido + (float) $this->item_pedido_desconto_cupom, 2);
     }
 }

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Enums\CanalLancamentoEnum;
+use App\Enums\CanalPromocaoDescontoEnum;
 use App\Enums\PedidoOrigemEnum;
 use App\Enums\StatusInfluenciadorEnum;
 use App\Exceptions\ComboSaboresInvalidoException;
@@ -28,6 +29,7 @@ use App\Services\LancamentoItemPedidoService;
 use App\Services\LinhaPrecificada;
 use App\Services\PromocaoCombo\PlanoCombo;
 use App\Services\PromocaoCombo\PromocaoComboService;
+use App\Services\PromocaoDescontoPedidoService;
 use App\Services\PromocaoRelampagoService;
 use App\Support\Telefone;
 use App\Support\TotaisPedido;
@@ -54,6 +56,7 @@ class CardapioCheckoutController extends Controller
             'codigo_cupom' => 'required|string|max:50',
             'telefone' => 'nullable|string|max:30',
             'opcao_pagamento_id' => 'nullable|integer|exists:opcoes_pagamentos,id',
+            'opcao_entrega_id' => 'nullable|integer|exists:opcoes_entregas,id',
             'itens' => 'required|array|min:1',
             'itens.*.id' => 'required|integer|exists:produtos,id',
             'itens.*.qty' => 'required|integer|min:1|max:99',
@@ -78,9 +81,32 @@ class CardapioCheckoutController extends Controller
 
             $cliente = app(ClienteResolverService::class)->buscarPorCelular((string) $request->string('telefone'));
 
-            $resultado = $cupomService->validar((string) $request->string('codigo_cupom'), $this->somaLiquido($linhas) - $this->planoCombo($linhas)->descontoTotalCentavos() / 100, $cliente);
+            $plano = $this->planoCombo($linhas, $request->integer('opcao_entrega_id') ?: null);
+            $somaLiquido = round($this->somaLiquido($linhas) - $plano->descontoTotalCentavos() / 100, 2);
+
+            // Desconto no Pedido: com "acumula" o cupom incide sobre o que sobra dele.
+            $descontoServico = app(PromocaoDescontoPedidoService::class);
+            $linhasDesconto = PromocaoDescontoPedidoService::linhasDaPrevia($linhas, $plano->descontoPorLinha());
+            $opcaoPagamentoId = $request->integer('opcao_pagamento_id') ?: null;
+            $promocaoDesconto = $descontoServico->escolher(
+                CanalPromocaoDescontoEnum::CARDAPIO,
+                $request->integer('opcao_entrega_id') ?: null,
+                $opcaoPagamentoId ? [$opcaoPagamentoId] : null,
+                null,
+                $linhasDesconto,
+                true,
+            );
+            $descontoAutomatico = $promocaoDesconto ? $descontoServico->calcular($linhasDesconto, $promocaoDesconto)['total'] : 0.0;
+
+            $resultado = $cupomService->validar((string) $request->string('codigo_cupom'), $descontoServico->baseParaCupom($promocaoDesconto, $somaLiquido, $descontoAutomatico), $cliente);
         } catch (CupomInvalidoException|ItemIndisponivelException|ComboSaboresInvalidoException|PerguntaNaoRespondidaException|PromocaoIndisponivelException) {
             return response()->json(['message' => self::MENSAGEM_CUPOM_INVALIDO], 422);
+        }
+
+        try {
+            $descontoServico->exigirCupomMaior($promocaoDesconto, $descontoAutomatico, $resultado['valor_desconto']);
+        } catch (CupomInvalidoException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
         }
 
         return response()->json([
@@ -332,6 +358,22 @@ class CardapioCheckoutController extends Controller
         $totalDesconto = round(array_sum(array_map(fn (LinhaPrecificada $linha) => $linha->desconto(), $linhas)) + $descontoCombo, 2);
         $totalBruto = round($somaLiquido + $totalDesconto, 2);
 
+        // Desconto no Pedido (ex.: 5%): a promoção vigente do cardápio para
+        // esta entrega e forma de pagamento. O rateio nas linhas acontece quando
+        // elas são gravadas (TotaisPedidoService::recalcular), pelo vínculo.
+        $descontoServico = app(PromocaoDescontoPedidoService::class);
+        $linhasDesconto = PromocaoDescontoPedidoService::linhasDaPrevia($linhas, $comboPrevisto->descontoPorLinha());
+        $promocaoDesconto = $descontoServico->escolher(
+            CanalPromocaoDescontoEnum::CARDAPIO,
+            (int) $request->opcao_entrega_id,
+            $opcaoPagamentoId ? [$opcaoPagamentoId] : [],
+            null,
+            $linhasDesconto,
+            $request->filled('codigo_cupom'),
+        );
+        $descontoAutomatico = $promocaoDesconto ? $descontoServico->calcular($linhasDesconto, $promocaoDesconto)['total'] : 0.0;
+        $baseCupom = $descontoServico->baseParaCupom($promocaoDesconto, $somaLiquido, $descontoAutomatico);
+
         // Cupom de desconto: validação otimista antes da transação, só para dar
         // feedback rápido — a garantia real contra corrida em cupom de uso único
         // vem da revalidação com lock dentro da transação (ver CupomService).
@@ -340,9 +382,15 @@ class CardapioCheckoutController extends Controller
 
         if ($request->filled('codigo_cupom')) {
             try {
-                $resultadoCupom = $cupomService->validar((string) $request->string('codigo_cupom'), $somaLiquido, $cliente);
+                $resultadoCupom = $cupomService->validar((string) $request->string('codigo_cupom'), $baseCupom, $cliente);
             } catch (CupomInvalidoException) {
                 return response()->json(['message' => self::MENSAGEM_CUPOM_INVALIDO], 422);
+            }
+
+            try {
+                $descontoServico->exigirCupomMaior($promocaoDesconto, $descontoAutomatico, $resultadoCupom['valor_desconto']);
+            } catch (CupomInvalidoException $e) {
+                return response()->json(['message' => $e->getMessage()], 422);
             }
 
             $cupomAplicado = $resultadoCupom['cupom'];
@@ -371,10 +419,10 @@ class CardapioCheckoutController extends Controller
                 $linhas, $lancamento, $request, $cliente, $descricaoPagamento,
                 $observacaoPagamento, $totalBruto, $totalDesconto, $valorFrete, $somaLiquido,
                 $cupomAplicado, $valorDescontoCupom, $cupomService, $cupomPedidoService, $opcaoEntrega, $influenciadorRefId,
-                &$semBrinde
+                $promocaoDesconto, $baseCupom, &$semBrinde
             ) {
                 if ($cupomAplicado) {
-                    $cupomService->consumir($cupomAplicado, $somaLiquido, $cliente);
+                    $cupomService->consumir($cupomAplicado, $baseCupom, $cliente);
                 }
 
                 $pedido = Pedido::create([
@@ -388,6 +436,7 @@ class CardapioCheckoutController extends Controller
                     'pedido_cupom_id' => $cupomAplicado?->id,
                     'pedido_influenciador_ref_id' => $influenciadorRefId,
                     'pedido_valor_desconto_cupom' => $valorDescontoCupom,
+                    'pedido_promocao_desconto_id' => $promocaoDesconto?->id,
                     'pedido_valor_frete' => $valorFrete,
                     'pedido_valor_total' => round(max(0, $somaLiquido - $valorDescontoCupom + $valorFrete), 2),
                     'pedido_status' => 'INICIADO',
@@ -470,6 +519,9 @@ class CardapioCheckoutController extends Controller
             'itens_sem_brinde' => array_keys($semBrinde),
             'avisos' => array_values(array_unique([...array_values($semBrinde), ...$this->avisosComboEsgotado($comboPrevisto, $pedido)])),
             'valor_desconto_cupom' => (float) $pedido->pedido_valor_desconto_cupom,
+            // Desconto no Pedido (ex.: 5%) já rateado nos itens.
+            'valor_desconto_promocao' => (float) $pedido->pedido_valor_desconto_promocao,
+            'promocao_desconto_nome' => (float) $pedido->pedido_valor_desconto_promocao > 0 ? $promocaoDesconto?->pdp_nome : null,
             'valor_frete' => (float) $pedido->pedido_valor_frete,
             'total_final' => (float) $pedido->pedido_valor_total,
         ]);

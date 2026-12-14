@@ -57,7 +57,7 @@ class ResourcePermissionSeeder extends Seeder
                 ...$this->permissoes(self::CRUD_COMPLETO, [
                     'avaliacao_link', 'categoria', 'centro_custo', 'cliente', 'prestador',
                     'horario_funcionamento', 'marca', 'opcoes_entregas', 'opcoes_pagamento',
-                    'produto', 'promocao_relampago', 'movimentacao_balanco', 'plano_despesa', 'plano_receita',
+                    'produto', 'promocao_relampago', 'promocao_desconto_pedido', 'movimentacao_balanco', 'plano_despesa', 'plano_receita',
                 ]),
                 ...$this->permissoes(self::CRUD_SEM_DELETE, ['compra', 'lancamento', 'venda', 'pedido']),
                 ...$this->permissoes(self::SOMENTE_LEITURA, ['movimentacao_produto']),
