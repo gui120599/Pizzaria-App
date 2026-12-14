@@ -36,10 +36,7 @@ class EntregaPagamentoPicker extends Component
 
     public float $ultimoTotalSincronizado = 0;
 
-    /** Lista só opções que exigem endereço (entrega do Painel do Garçom). */
-    public bool $somenteComEndereco = false;
-
-    /** Só as formas de pagamento, sem a opção de entrega (retirada do garçom, que escolhe a opção à parte). */
+    /** Só as formas de pagamento, sem a opção de entrega (Painel do Garçom, que escolhe a opção à parte). */
     public bool $semOpcaoEntrega = false;
 
     /**
@@ -49,9 +46,8 @@ class EntregaPagamentoPicker extends Component
      */
     public bool $fiado = false;
 
-    public function mount(array $inicial = [], float $total = 0, bool $somenteComEndereco = false, bool $semOpcaoEntrega = false): void
+    public function mount(array $inicial = [], float $total = 0, bool $semOpcaoEntrega = false): void
     {
-        $this->somenteComEndereco = $somenteComEndereco;
         $this->semOpcaoEntrega = $semOpcaoEntrega;
         $this->opcaoEntregaId = $inicial['opcaoEntregaId'] ?? null;
         $this->pagamentos = $inicial['pagamentos'] ?? [];
@@ -226,10 +222,7 @@ class EntregaPagamentoPicker extends Component
         }
 
         return view('livewire.entrega-pagamento-picker', [
-            'opcoesEntrega' => OpcoesEntregas::query()
-                ->when($this->somenteComEndereco, fn ($q) => $q->where('opcaoentrega_requer_endereco', true))
-                ->orderBy('opcaoentrega_nome')
-                ->get(),
+            'opcoesEntrega' => OpcoesEntregas::query()->orderBy('opcaoentrega_nome')->get(),
             'opcoesPagamento' => OpcoesPagamento::query()->semCarteira()->recebidasNaLoja()->orderBy('opcaopag_nome')->get(),
         ]);
     }

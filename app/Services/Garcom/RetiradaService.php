@@ -425,6 +425,17 @@ class RetiradaService
     }
 
     /**
+     * Opções com endereço que o garçom pode escolher na entrega; a primeira
+     * é a padrão do botão "Entrega".
+     *
+     * @return Collection<int, OpcoesEntregas>
+     */
+    public function opcoesEntrega(): Collection
+    {
+        return OpcoesEntregas::where('opcaoentrega_requer_endereco', true)->orderBy('id')->get();
+    }
+
+    /**
      * Opção gravada na retirada: a escolhida pelo garçom (precisa ser sem
      * endereço) ou a padrão — pizzaria.salao.opcao_entrega_retirada_id; sem
      * config, a primeira sem endereço com "retir" no nome; senão a primeira

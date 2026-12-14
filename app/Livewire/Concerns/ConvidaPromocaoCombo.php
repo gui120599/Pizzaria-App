@@ -145,7 +145,11 @@ trait ConvidaPromocaoCombo
         $this->comboModal = null;
     }
 
-    /** Pedido gravado: relê a lista (valores com o combo) e devolve o plano atual. */
+    /**
+     * Pedido gravado: relê a lista (valores com o combo e o Desconto no
+     * Pedido, rateados em todas as linhas: lançar um item muda as outras) e
+     * devolve o plano atual.
+     */
     private function planoComboDoPedido(): ?PlanoCombo
     {
         $pedido = Pedido::find($this->pedidoId);
@@ -157,7 +161,8 @@ trait ConvidaPromocaoCombo
         $plano = app(PromocaoComboService::class)->planoDoPedido($pedido);
         $tinhaCombo = $this->comboEstado !== null && array_sum($this->comboEstado['combos']) > 0;
 
-        if ($plano->aplicacoes !== [] || $tinhaCombo || PedidoComboAplicacao::where('pca_pedido_id', $pedido->id)->exists()) {
+        if ($plano->aplicacoes !== [] || $tinhaCombo || $pedido->pedido_promocao_desconto_id !== null
+            || PedidoComboAplicacao::where('pca_pedido_id', $pedido->id)->exists()) {
             $this->carregarItensDB();
         }
 

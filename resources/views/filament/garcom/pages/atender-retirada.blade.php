@@ -120,11 +120,33 @@
             @endunless
 
             @else
-                {{-- Entrega: mesmos componentes do AtenderPedido (cliente com
-                     endereço/CEP e opção de entrega + forma combinada). --}}
-                @livewire('cliente-picker', ['inicial' => $clienteData], key('entrega-cliente-'.$rascunhoId))
+                {{-- Opção de entrega: o botão "Entrega" já escolheu a padrão (com
+                     o frete); só aparece escolha com mais de uma opção com endereço. --}}
+                @php $opcoesEntrega = $this->opcoesEntrega(); @endphp
+                @if ($opcoesEntrega->isEmpty())
+                    <p class="rounded-xl bg-warning-50 px-4 py-3 text-sm text-warning-700 dark:bg-warning-500/10 dark:text-warning-400">
+                        Nenhuma opção de entrega com endereço. Marque "Requer endereço" no cadastro de Opções de Entrega.
+                    </p>
+                @elseif ($opcoesEntrega->count() > 1)
+                    <div class="flex flex-wrap gap-2">
+                        @foreach ($opcoesEntrega as $opcaoEntrega)
+                            <button type="button" wire:click="usarOpcaoEntrega({{ $opcaoEntrega->id }})"
+                                    @class([
+                                        'rounded-full px-4 py-2 text-sm font-semibold ring-1 transition',
+                                        'bg-primary-600 text-white ring-primary-600' => $opcaoEntregaId === $opcaoEntrega->id,
+                                        'bg-white text-gray-700 ring-gray-300 dark:bg-gray-900 dark:text-gray-200 dark:ring-white/10' => $opcaoEntregaId !== $opcaoEntrega->id,
+                                    ])>
+                                {{ $opcaoEntrega->opcaoentrega_nome }}
+                            </button>
+                        @endforeach
+                    </div>
+                @endif
 
-                @livewire('entrega-pagamento-picker', ['inicial' => $entregaPagamentoData, 'total' => $this->totaisEntrega()['total'], 'somenteComEndereco' => true], key('entrega-pagamento-'.$rascunhoId))
+                {{-- Entrega: mesmos componentes do AtenderPedido (cliente com
+                     endereço/CEP + forma combinada); a opção vem do botão acima. --}}
+                @livewire('cliente-picker', ['inicial' => ['requerEndereco' => true] + $clienteData], key('entrega-cliente-'.$rascunhoId))
+
+                @livewire('entrega-pagamento-picker', ['inicial' => $entregaPagamentoData, 'total' => $this->totaisEntrega()['total'], 'semOpcaoEntrega' => true], key('entrega-pagamento-'.$rascunhoId))
 
                 @php $totaisEntrega = $this->totaisEntrega(); @endphp
                 <p class="text-right text-sm text-gray-600 dark:text-gray-300">
