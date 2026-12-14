@@ -5,8 +5,10 @@ namespace Tests\Feature;
 use App\Enums\FormaPagamento;
 use App\Enums\StatusLancamento;
 use App\Enums\TipoLancamento;
+use App\Enums\TipoMovimentoHaverEnum;
 use App\Filament\Pages\ExtratoCliente;
 use App\Models\Cliente;
+use App\Models\ClienteHaverMovimento;
 use App\Models\Lancamento;
 use App\Models\User;
 use App\Models\Venda;
@@ -104,6 +106,49 @@ class ExtratoClienteTest extends TestCase
             ->assertSee('Ana')
             ->assertSee('Pix')
             ->assertSee('R$ 50,00');
+    }
+
+    private function haver(TipoMovimentoHaverEnum $tipo, float $valor, string $quando): void
+    {
+        $this->travelTo(Carbon::parse($quando));
+        ClienteHaverMovimento::create(['chm_cliente_id' => $this->ana->id, 'chm_tipo' => $tipo, 'chm_valor' => $valor, 'chm_observacao' => 'teste']);
+    }
+
+    public function test_extrato_traz_o_haver_a_parte_com_saldo_anterior_sem_abater_o_fiado(): void
+    {
+        $this->vendaFiado(40, '2026-09-02 20:00');
+        $this->haver(TipoMovimentoHaverEnum::CREDITO_ADIANTAMENTO, 100, '2026-08-10 12:00');
+        $this->haver(TipoMovimentoHaverEnum::CONSUMO, -30, '2026-09-03 21:00');
+        $this->haver(TipoMovimentoHaverEnum::CREDITO_EXCEDENTE, 5, '2026-09-04 21:00');
+
+        $extrato = new ExtratoClienteService($this->ana, Carbon::parse('2026-09-01'), Carbon::parse('2026-09-30'));
+
+        $this->assertTrue($extrato->temHaver());
+        $this->assertSame([[-30.0, 70.0], [5.0, 75.0]], $extrato->movimentosHaver()->map(fn (array $m): array => [$m['valor'], $m['saldo']])->all());
+        $this->assertSame(['saldo_anterior' => 100.0, 'creditos' => 5.0, 'debitos' => 30.0, 'saldo_final' => 75.0], $extrato->totaisHaver());
+        $this->assertSame(40.0, $extrato->totais()['saldo_final']);
+
+        $this->travelBack();
+        $this->get(route('relatorios.extrato_cliente.imprimir', ['cliente' => $this->ana->id, 'de' => '2026-09-01', 'ate' => '2026-09-30']))
+            ->assertOk()
+            ->assertSee('Crédito EM HAVER')
+            ->assertSee('Consumo')
+            ->assertSee('R$ 75,00');
+
+        Livewire::withQueryParams(['cliente' => $this->ana->id])
+            ->test(ExtratoCliente::class)
+            ->assertSee('Crédito EM HAVER')
+            ->assertSee('R$ 75,00');
+    }
+
+    public function test_cliente_sem_haver_nao_mostra_a_secao(): void
+    {
+        $this->vendaFiado(40, now()->subDay()->toDateTimeString());
+        $this->travelBack();
+
+        Livewire::withQueryParams(['cliente' => $this->ana->id])
+            ->test(ExtratoCliente::class)
+            ->assertDontSee('Crédito EM HAVER');
     }
 
     public function test_extrato_exige_acesso_a_clientes_ou_ao_pdv(): void

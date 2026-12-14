@@ -27,6 +27,8 @@ class RelatorioExtratoClienteController extends Controller
             'extrato' => $extrato,
             'totais' => $extrato->totais(),
             'movimentos' => $extrato->movimentos(),
+            'totaisHaver' => $extrato->temHaver() ? $extrato->totaisHaver() : null,
+            'movimentosHaver' => $extrato->movimentosHaver(),
             'geradoEm' => now(),
             'geradoPor' => $user->name ?? 'Sistema',
         ]);
