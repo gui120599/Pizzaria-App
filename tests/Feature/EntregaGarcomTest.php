@@ -7,7 +7,6 @@ use App\Enums\ProdutoTipoEnum;
 use App\Enums\StatusPedidoEnum;
 use App\Filament\Garcom\Pages\AtenderRetirada;
 use App\Filament\Garcom\Pages\MapaMesas;
-use App\Livewire\EntregaPagamentoPicker;
 use App\Models\Categoria;
 use App\Models\ItensPedido;
 use App\Models\OpcoesEntregas;
@@ -160,14 +159,23 @@ class EntregaGarcomTest extends TestCase
         ]);
     }
 
-    public function test_entrega_do_garcom_so_lista_opcoes_com_endereco(): void
+    public function test_botao_entrega_ja_escolhe_a_opcao_com_endereco_e_cobra_o_frete(): void
     {
-        Livewire::test(EntregaPagamentoPicker::class, ['somenteComEndereco' => true])
-            ->assertSee('Delivery')
-            ->assertDontSee('Retirada');
+        $this->actingAs($this->garcom);
+        $rascunho = $this->rascunhoComItem();
+        $moto = OpcoesEntregas::create(['opcaoentrega_nome' => 'Moto expressa', 'opcaoentrega_valor_frete' => 12, 'opcaoentrega_min_valor_frete' => 0, 'opcaoentrega_requer_endereco' => true]);
+        $retirada = OpcoesEntregas::where('opcaoentrega_requer_endereco', false)->firstOrFail();
 
-        // Fora do garçom (AtenderPedido) continua listando todas.
-        Livewire::test(EntregaPagamentoPicker::class)->assertSee('Retirada');
+        Livewire::withQueryParams(['rascunho' => $rascunho->id])->test(AtenderRetirada::class)
+            ->call('usarTipo', 'entrega')
+            ->call('onItensAtualizados', [['id' => 1, 'produto_id' => 1, 'produto_nome' => 'Calabresa', 'quantidade' => 1.0, 'valor' => 50.0, 'desconto' => 0.0]])
+            ->assertSet('opcaoEntregaId', $this->delivery->id)
+            ->assertSee('Total R$ 58,00')
+            ->assertDontSeeHtml('wire:model.live="opcaoEntregaId"')
+            ->call('usarOpcaoEntrega', $moto->id)
+            ->assertSee('Total R$ 62,00')
+            ->call('usarOpcaoEntrega', $retirada->id)
+            ->assertSet('opcaoEntregaId', $moto->id);
     }
 
     public function test_tela_de_entrega_envia_e_aparece_na_aba_viagem_sem_cobranca_do_garcom(): void
@@ -178,7 +186,8 @@ class EntregaGarcomTest extends TestCase
         Livewire::withQueryParams(['rascunho' => $rascunho->id])->test(AtenderRetirada::class)
             ->call('usarTipo', 'entrega')
             ->call('onClienteAtualizado', $this->cliente())
-            ->call('onEntregaPagamentoAtualizado', $this->entregaPagamento())
+            // O picker da entrega só tem pagamento: a opção vem do botão "Entrega".
+            ->call('onEntregaPagamentoAtualizado', ['opcaoEntregaId' => null] + $this->entregaPagamento())
             ->call('onItensAtualizados', [['id' => 1, 'produto_id' => 1, 'produto_nome' => 'Calabresa', 'quantidade' => 1.0, 'valor' => 50.0, 'desconto' => 0.0]])
             ->assertSee('R$ 58,00')
             ->call('enviar')

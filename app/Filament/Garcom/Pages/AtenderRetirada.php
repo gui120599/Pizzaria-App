@@ -85,6 +85,9 @@ class AtenderRetirada extends Page
     /** Opção sem endereço gravada na retirada (padrão: RetiradaService::opcaoEntregaRetirada). */
     public ?int $opcaoRetiradaId = null;
 
+    /** Opção com endereço da entrega: o botão "Entrega" já escolhe a padrão (frete na hora); chips quando há mais de uma. */
+    public ?int $opcaoEntregaId = null;
+
     /** Estado do ClientePicker (entrega), recebido por evento. */
     public array $clienteData = [];
 
@@ -103,6 +106,7 @@ class AtenderRetirada extends Page
             $this->rascunhoId = app(RetiradaService::class)->rascunho($this->usuario(), $guardado ?: null)->id;
             session()->put($chave, $this->rascunhoId);
             $this->opcaoRetiradaId = app(RetiradaService::class)->opcoesRetirada()->first()?->id;
+            $this->opcaoEntregaId = app(RetiradaService::class)->opcoesEntrega()->first()?->id;
 
             return;
         }
@@ -224,9 +228,26 @@ class AtenderRetirada extends Page
         }
     }
 
+    /** @return Collection<int, OpcoesEntregas> */
+    public function opcoesEntrega(): Collection
+    {
+        return app(RetiradaService::class)->opcoesEntrega();
+    }
+
+    public function usarOpcaoEntrega(int $opcaoId): void
+    {
+        if ($this->opcoesEntrega()->contains('id', $opcaoId)) {
+            $this->opcaoEntregaId = $opcaoId;
+        }
+    }
+
     public function usarTipo(string $tipo): void
     {
         $this->tipo = $tipo === 'entrega' ? 'entrega' : 'retirada';
+
+        if ($this->tipo === 'entrega') {
+            $this->opcaoEntregaId ??= $this->opcoesEntrega()->first()?->id;
+        }
     }
 
     #[On('pedido-cliente-atualizado')]
@@ -248,14 +269,12 @@ class AtenderRetirada extends Page
      */
     public function totaisEntrega(): array
     {
-        $opcaoId = $this->entregaPagamentoData['opcaoEntregaId'] ?? null;
-
         return TotaisPedido::paraItens(
             collect($this->itensCarrinho)->map(fn (array $item): ItensPedido => new ItensPedido([
                 'item_pedido_valor' => $item['valor'] ?? 0,
                 'item_pedido_desconto' => $item['desconto'] ?? 0,
             ])),
-            $opcaoId ? OpcoesEntregas::find($opcaoId) : null,
+            $this->opcaoEntregaId ? OpcoesEntregas::find($this->opcaoEntregaId) : null,
         );
     }
 
@@ -281,7 +300,7 @@ class AtenderRetirada extends Page
         try {
             $rascunho = Pedido::findOrFail($this->rascunhoId);
             $enviada = $this->tipo === 'entrega'
-                ? app(RetiradaService::class)->enviarEntrega($rascunho, $this->clienteData, $this->entregaPagamentoData)
+                ? app(RetiradaService::class)->enviarEntrega($rascunho, $this->clienteData, ['opcaoEntregaId' => $this->opcaoEntregaId] + $this->entregaPagamentoData)
                 : app(RetiradaService::class)->enviar(
                     $rascunho,
                     $this->nome,

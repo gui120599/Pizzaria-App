@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Enums\CanalPromocaoDescontoEnum;
 use App\Enums\ProdutoTipoEnum;
+use App\Livewire\PedidoProdutoSelector;
 use App\Models\Categoria;
 use App\Models\ItensPedido;
 use App\Models\Mesa;
@@ -17,6 +18,7 @@ use App\Services\Garcom\AtendimentoMesaService;
 use App\Services\Garcom\RetiradaService;
 use App\Services\SessaoMesaService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Livewire\Livewire;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -46,6 +48,7 @@ class GarcomDescontoPedidoTest extends TestCase
             'produto_categoria_id' => Categoria::create(['categoria_nome' => 'Pizzas'])->id,
             'produto_tipo' => ProdutoTipoEnum::PRODUZIDO->value,
             'produto_preco_venda' => 50.00,
+            'produto_cardapio_garcom' => true,
         ]);
         $this->retirada = OpcoesEntregas::create(['opcaoentrega_nome' => 'Retirada', 'opcaoentrega_valor_frete' => 0, 'opcaoentrega_min_valor_frete' => 0, 'opcaoentrega_requer_endereco' => false]);
         $this->pix = OpcoesPagamento::create(['opcaopag_nome' => 'Pix', 'opcaopag_desc_nfe' => 'InstantPayment']);
@@ -80,6 +83,19 @@ class GarcomDescontoPedidoTest extends TestCase
         $promocao->opcoesPagamento()->attach($this->pix->id);
 
         return $promocao;
+    }
+
+    public function test_lista_do_garcom_ja_mostra_o_desconto_ao_lancar_cada_item(): void
+    {
+        PromocaoDescontoPedido::factory()->percentual(10)->create();
+        $rascunho = app(RetiradaService::class)->rascunho($this->garcom);
+
+        $seletor = Livewire::test(PedidoProdutoSelector::class, ['pedidoId' => $rascunho->id])
+            ->call('selecionarProduto', $this->produto->id)->call('confirmarItem')
+            ->call('selecionarProduto', $this->produto->id)->call('confirmarItem');
+
+        $this->assertSame([45.0, 45.0], collect($seletor->get('itens'))->pluck('valor')->all());
+        $seletor->assertDispatched('itens-pedido-atualizados', fn (string $evento, array $dados): bool => (float) array_sum(array_column($dados['itens'], 'valor')) === 90.0);
     }
 
     public function test_retirada_com_forma_aceita_sai_com_o_desconto(): void
