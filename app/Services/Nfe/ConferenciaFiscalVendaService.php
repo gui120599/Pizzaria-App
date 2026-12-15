@@ -2,6 +2,7 @@
 
 namespace App\Services\Nfe;
 
+use App\Models\NfEmissao;
 use App\Models\PagamentosVenda;
 use App\Models\Venda;
 use App\Services\NfeIoService;
@@ -101,28 +102,24 @@ class ConferenciaFiscalVendaService
     }
 
     /**
-     * Motivo devolvido pela NFe.io/SEFAZ na última consulta da nota, quando ela
-     * não foi autorizada. Consulta ao vivo: o motivo não é gravado no banco.
+     * Motivo devolvido pela NFe.io/SEFAZ quando a nota não foi autorizada: o
+     * gravado na emissão (webhook/atualizar status) ou, sem ele, consultado na hora.
      */
     public function retornoSefaz(Venda $venda): ?string
     {
-        if (blank($venda->venda_id_nfe) || $venda->venda_status_nfe === 'Issued') {
+        if (filled($venda->nfEmissaoAtual?->motivo_rejeicao)) {
+            return $venda->nfEmissaoAtual->motivo_rejeicao;
+        }
+
+        if (blank($venda->venda_id_nfe) || ! in_array($venda->venda_status_nfe, NfEmissao::STATUS_COM_ERRO, true)) {
             return null;
         }
 
         try {
-            $dados = $this->nfeIoService->consultarStatus($venda->venda_id_nfe);
+            return NfEmissao::motivoDoRetorno($this->nfeIoService->consultarStatus($venda->venda_id_nfe));
         } catch (Throwable) {
             return null;
         }
-
-        foreach (['flowMessage', 'statusReason', 'message'] as $chave) {
-            if (filled($dados[$chave] ?? null) && is_string($dados[$chave])) {
-                return $dados[$chave];
-            }
-        }
-
-        return null;
     }
 
     /**

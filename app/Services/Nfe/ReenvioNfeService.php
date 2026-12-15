@@ -7,6 +7,8 @@ use App\Models\Empresa;
 use App\Models\NfEmissao;
 use App\Models\Venda;
 use App\Services\NfeIoService;
+use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
 
 /**
  * Envio/reenvio manual da NFC-e de uma venda finalizada (tabela de vendas):
@@ -19,7 +21,10 @@ class ReenvioNfeService
     /** Status da venda em que a nota está viva ou em andamento: não dá para enviar outra. */
     private const STATUS_QUE_BLOQUEIAM = ['Issued', 'Processing', 'Created', 'CancelamentoSolicitado', 'CancelFailed'];
 
-    public function __construct(private readonly NfeIoService $nfe) {}
+    public function __construct(
+        private readonly NfeIoService $nfe,
+        private readonly NfNumeracaoService $numeracao,
+    ) {}
 
     public function motivoBloqueio(Venda $venda): ?string
     {
@@ -45,6 +50,11 @@ class ReenvioNfeService
             return $status === 'Issued' || $venda->nfEmissaoAtual?->status === NfEmissao::STATUS_AUTORIZADA
                 ? 'A NFC-e desta venda já está autorizada.'
                 : "A NFC-e está em andamento ({$status}). Use \"Atualizar status\".";
+        }
+
+        // Reenviar reaproveita o número, que a SEFAZ já recusou por estar em outra nota.
+        if ($venda->nfEmissaoAtual?->rejeitadaPorDuplicidade()) {
+            return 'O número desta NFC-e já está em outra nota na SEFAZ. Use "Reemitir com novo número".';
         }
 
         return null;
@@ -77,6 +87,44 @@ class ReenvioNfeService
         } catch (NfeIoException) {
             return $venda->venda_status_nfe ?? 'Processing';
         }
+    }
+
+    /**
+     * Rejeição de duplicidade (o número já pertence a outra nota na SEFAZ, com
+     * outra chave de acesso): reenviar com o mesmo número falharia sempre. O
+     * número fica marcado como ocupado (NumeroDuplicado, fora da inutilização),
+     * a venda solta a nota recusada e é reenviada com o próximo número livre.
+     * $novoUltimoNumero avança a sequência antes, quando os números seguintes
+     * também já foram usados (ex.: numeração antiga ou outro sistema).
+     *
+     * @throws NfeIoException
+     */
+    public function reemitirComNovoNumero(Venda $venda, ?int $novoUltimoNumero = null): string
+    {
+        $emissao = $venda->nfEmissaoAtual;
+
+        if (! $emissao?->rejeitadaPorDuplicidade()) {
+            throw new NfeIoException('A NFC-e desta venda não foi recusada por duplicidade de número.');
+        }
+
+        if ($novoUltimoNumero !== null) {
+            if ($novoUltimoNumero <= $emissao->numero) {
+                throw new NfeIoException("Para avançar a numeração, informe um número maior que {$emissao->numero}.");
+            }
+
+            try {
+                $this->numeracao->definirUltimoNumero(max($novoUltimoNumero, $this->numeracao->proximoNumero($emissao->serie) - 1), $emissao->serie);
+            } catch (InvalidArgumentException $e) {
+                throw new NfeIoException($e->getMessage());
+            }
+        }
+
+        DB::transaction(function () use ($venda, $emissao): void {
+            $emissao->update(['status' => NfEmissao::STATUS_NUMERO_DUPLICADO]);
+            $venda->update(['venda_id_nfe' => null, 'venda_status_nfe' => null]);
+        });
+
+        return $this->reenviar($venda->fresh());
     }
 
     /**

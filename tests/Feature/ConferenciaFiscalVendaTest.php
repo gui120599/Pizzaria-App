@@ -147,4 +147,17 @@ class ConferenciaFiscalVendaTest extends TestCase
             ->assertSee('Conferência fiscal da venda nº '.$venda->id)
             ->assertSee('NCM não informado.');
     }
+
+    public function test_fragmento_para_a_linha_da_tabela_traz_so_o_corpo(): void
+    {
+        $venda = $this->venda($this->produto(['produto_CFOP' => '6102']));
+
+        $resposta = $this->actingAs(User::factory()->admin()->create(['name_first' => 'Admin']))
+            ->get(route('venda.conferencia_fiscal', ['id' => $venda->id, 'fragmento' => 1]))
+            ->assertOk()
+            ->assertSee('class="conf-fiscal"', false)
+            ->assertSee('não é de saída interna');
+
+        $this->assertStringNotContainsString('<html', $resposta->getContent());
+    }
 }

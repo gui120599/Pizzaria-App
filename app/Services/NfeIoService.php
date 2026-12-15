@@ -98,7 +98,7 @@ class NfeIoService
 
         $emissao = $this->numeracaoService->reservarPara($venda, $decisao);
         $motivoSemComprador = $venda->cliente ? $this->comprador->motivoSemIdentificacao($venda->cliente) : null;
-        $emissao->update(['comprador_motivo_omissao' => $motivoSemComprador, 'erro_envio' => null]);
+        $emissao->update(['comprador_motivo_omissao' => $motivoSemComprador, 'erro_envio' => null, 'motivo_rejeicao' => null]);
 
         $response = $this->client($apiKey)
             ->post(self::BASE_URL."/companies/{$companyId}/consumerinvoices", $this->montarPayload($venda, $emissao->serie, $emissao->numero));
@@ -154,7 +154,7 @@ class NfeIoService
         }
 
         if (filled($status)) {
-            NfEmissao::espelharStatus($venda->venda_id_nfe, $status);
+            NfEmissao::espelharStatus($venda->venda_id_nfe, $status, NfEmissao::motivoDoRetorno($data));
         }
 
         return $status ?? $venda->venda_status_nfe ?? 'Processing';
