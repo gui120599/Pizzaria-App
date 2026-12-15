@@ -4,7 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Exceptions\NfeIoException;
 use App\Models\Venda;
+use App\Services\Nfe\ConferenciaFiscalVendaService;
 use App\Services\NfeIoService;
+use Illuminate\Contracts\View\View;
 
 /**
  * Integração de emissão de NFC-e via nfse.io, extraída do antigo
@@ -48,6 +50,21 @@ class NfeVendaController extends Controller
         $venda = Venda::findOrFail($vendaId);
 
         return response()->json($this->nfeIoService->payloadPreview($venda));
+    }
+
+    /**
+     * Conferência fiscal: códigos de cada item e pagamento como vão para a
+     * SEFAZ, com os campos errados destacados (ver ConferenciaFiscalVendaService).
+     */
+    public function conferenciaFiscal(int $id, ConferenciaFiscalVendaService $conferencia): View
+    {
+        $venda = Venda::with(['cliente', 'sessaoCaixa.user', 'nfEmissaoAtual'])->findOrFail($id);
+
+        return view('vendaConferenciaFiscalPDF', [
+            'venda' => $venda,
+            'conferencia' => $conferencia->montar($venda),
+            'retornoSefaz' => $conferencia->retornoSefaz($venda),
+        ]);
     }
 
     public function removerIdNfe($vendaId, $idNfe)
