@@ -234,7 +234,7 @@ class Venda extends Model
                 ->where($exigeEnvio)
                 ->whereRaw('vendas.venda_datahora_finalizada >= (select min(ne.created_at) from nf_emissoes ne)'),
             'falha' => $query->where(fn (Builder $q) => $q
-                ->whereIn('venda_status_nfe', ['Error', 'IssueFailed', 'Failed'])
+                ->whereIn('venda_status_nfe', NfEmissao::STATUS_COM_ERRO)
                 ->orWhere(fn (Builder $e) => $semStatus($e)->whereHas('nfEmissoes', fn (Builder $n) => $n->whereIn('status', [NfEmissao::STATUS_FALHA_ENVIO, NfEmissao::STATUS_RESERVADO])))),
             'andamento' => $query->whereIn('venda_status_nfe', ['Processing', 'Created', 'CancelamentoSolicitado']),
             'autorizada' => $query->where('venda_status_nfe', NfEmissao::STATUS_AUTORIZADA),

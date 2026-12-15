@@ -15,6 +15,7 @@ use App\Models\StonePedido;
 use App\Models\Venda;
 use App\Services\AlteracaoVendaService;
 use App\Services\Nfe\CompradorNfceService;
+use App\Services\Nfe\NfNumeracaoService;
 use App\Services\Nfe\ReenvioNfeService;
 use App\Services\NfeIoService;
 use App\Services\Stone\StoneRecebimentoService;
@@ -22,15 +23,19 @@ use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\BulkActionGroup;
 use Filament\Forms\Components\Textarea;
+use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\Summarizers\Sum;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Columns\ViewColumn;
 use Filament\Tables\Enums\FiltersLayout;
 use Filament\Tables\Enums\RecordActionsPosition;
 use Filament\Tables\Grouping\Group;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\HtmlString;
+use Illuminate\Support\Str;
 
 class VendasTable
 {
@@ -42,6 +47,8 @@ class VendasTable
         'Error' => 'Erro',
         'Failed' => 'Erro',
         'IssueFailed' => 'Erro na emissão',
+        'IssueDenied' => 'Negada',
+        NfEmissao::STATUS_NUMERO_DUPLICADO => 'Número duplicado',
         NfEmissao::STATUS_FALHA_ENVIO => 'Falha no envio',
         NfEmissao::STATUS_RESERVADO => 'Número reservado',
         'Cancelled' => 'Cancelada',
@@ -154,14 +161,23 @@ class VendasTable
                     ->state(fn (Venda $record): string => $record->statusNfeExibicao() ?? '—')
                     ->formatStateUsing(fn (string $state): string => self::ROTULOS_NFE[$state] ?? $state)
                     ->tooltip(fn (Venda $record): ?string => self::detalheDaNota($record))
+                    ->description(fn (Venda $record): ?string => filled($motivo = $record->nfEmissaoAtual?->motivo_rejeicao ?? $record->nfEmissaoAtual?->erro_envio)
+                        ? Str::limit($motivo, 70)
+                        : null)
+                    ->wrap()
                     ->color(fn (?string $state): string => match ($state) {
                         'Issued' => 'success',
-                        'Error', 'Failed', 'IssueFailed', NfEmissao::STATUS_FALHA_ENVIO => 'danger',
+                        'Error', 'Failed', 'IssueFailed', 'IssueDenied', NfEmissao::STATUS_FALHA_ENVIO, NfEmissao::STATUS_NUMERO_DUPLICADO => 'danger',
                         'Cancelled' => 'gray',
                         'CancelamentoSolicitado' => 'warning',
                         '—' => 'gray',
                         default => 'info',
                     }),
+
+                ViewColumn::make('itens_fiscais')
+                    ->label('Itens fiscais')
+                    ->view('filament.resources.vendas.itens-fiscais-coluna')
+                    ->visible(fn (): bool => self::podeEmitirNfe()),
 
                 TextColumn::make('created_at')
                     ->label('Criado em')
@@ -242,8 +258,16 @@ class VendasTable
                                 return;
                             }
 
-                            Notification::make()->title("Status da NFC-e: {$status}")->success()->send();
+                            $motivo = $record->fresh('nfEmissaoAtual')->nfEmissaoAtual?->motivo_rejeicao;
+
+                            Notification::make()
+                                ->title('Status da NFC-e: '.(self::ROTULOS_NFE[$status] ?? $status))
+                                ->body($motivo)
+                                ->when(filled($motivo), fn (Notification $n) => $n->danger()->persistent(), fn (Notification $n) => $n->success())
+                                ->send();
                         }),
+
+                    self::acaoReemitirComNovoNumero(),
 
                     self::acaoAlterarVenda(),
 
@@ -338,6 +362,7 @@ class VendasTable
         $emissao = $venda->nfEmissaoAtual;
 
         return collect([
+            $emissao?->motivo_rejeicao ? 'Retorno da SEFAZ: '.$emissao->motivo_rejeicao : null,
             $emissao?->erro_envio,
             $emissao?->comprador_motivo_omissao ? 'Emitida sem identificar o cliente: '.$emissao->comprador_motivo_omissao : null,
         ])->filter()->implode(' — ') ?: null;
@@ -347,6 +372,10 @@ class VendasTable
     {
         $emissao = $venda->nfEmissaoAtual;
         $linhas = [];
+
+        if ($emissao?->motivo_rejeicao) {
+            $linhas[] = 'Retorno da SEFAZ: '.$emissao->motivo_rejeicao;
+        }
 
         if ($emissao?->erro_envio) {
             $linhas[] = 'Último erro: '.$emissao->erro_envio;
@@ -361,6 +390,72 @@ class VendasTable
         }
 
         return $linhas === [] ? 'Envia a NFC-e desta venda para a NFe.io.' : implode("\n", $linhas);
+    }
+
+    /**
+     * Rejeição de duplicidade: o número já está em outra nota na SEFAZ. Marca o
+     * número como ocupado e reenvia a venda com o próximo número livre (ver
+     * ReenvioNfeService::reemitirComNovoNumero).
+     */
+    private static function acaoReemitirComNovoNumero(): Action
+    {
+        return Action::make('reemitirComNovoNumero')
+            ->label('Reemitir com novo número')
+            ->icon('heroicon-o-arrow-uturn-right')
+            ->color('danger')
+            ->authorize(fn (): bool => self::podeEmitirNfe())
+            ->visible(fn (Venda $record): bool => self::podeEmitirNfe() && (bool) $record->nfEmissaoAtual?->rejeitadaPorDuplicidade())
+            ->modalHeading('Número da NFC-e já usado em outra nota')
+            ->modalDescription(fn (Venda $record): HtmlString => new HtmlString(nl2br(e(self::descricaoDaDuplicidade($record)))))
+            ->modalSubmitActionLabel('Reemitir com novo número')
+            ->schema([
+                TextInput::make('novo_ultimo_numero')
+                    ->label('Avançar a numeração (opcional)')
+                    ->helperText(fn (NfNumeracaoService $numeracao): string => 'Último número usado hoje: '.($numeracao->proximoNumero() - 1).'. Preencha só se os próximos números também já foram usados (numeração antiga ou outro sistema): a nota sai com este número + 1.')
+                    ->integer()
+                    ->minValue(1),
+            ])
+            ->action(function (Venda $record, array $data, ReenvioNfeService $reenvio): void {
+                try {
+                    $status = $reenvio->reemitirComNovoNumero($record, filled($data['novo_ultimo_numero'] ?? null) ? (int) $data['novo_ultimo_numero'] : null);
+                } catch (NfeIoException $e) {
+                    Notification::make()->title('Não foi possível reemitir a NFC-e')->body($e->getMessage())->danger()->send();
+
+                    return;
+                }
+
+                $emissao = $record->fresh('nfEmissaoAtual')->nfEmissaoAtual;
+
+                Notification::make()
+                    ->title("NFC-e reenviada com o número {$emissao?->numero}")
+                    ->body('Status atual: '.(self::ROTULOS_NFE[$status] ?? $status).'. A autorização chega pela NFe.io.')
+                    ->success()
+                    ->send();
+            });
+    }
+
+    private static function descricaoDaDuplicidade(Venda $venda): string
+    {
+        $emissao = $venda->nfEmissaoAtual;
+        $linhas = ["A SEFAZ recusou a NFC-e nº {$emissao?->numero} (série {$emissao?->serie}) porque já existe outra nota com esse número."];
+
+        if ($chave = $emissao?->chaveDaDuplicidade()) {
+            $linhas[] = "Chave da nota que já ocupa o número: {$chave}.";
+        }
+
+        // Antes da numeração própria, o número da NFC-e era o id da venda.
+        $vendaDaNumeracaoAntiga = $emissao
+            ? Venda::query()->whereKey($emissao->numero)->whereKeyNot($venda->id)->where('venda_status_nfe', NfEmissao::STATUS_AUTORIZADA)->first()
+            : null;
+
+        if ($vendaDaNumeracaoAntiga) {
+            $linhas[] = "Provável origem: a venda #{$vendaDaNumeracaoAntiga->id} teve NFC-e autorizada com esse número na numeração antiga (número = id da venda).";
+        }
+
+        $linhas[] = 'Antes de continuar, confira na consulta da NFC-e (SEFAZ) se a nota dessa chave não é desta própria venda: se for, a venda já tem nota e não deve ser reemitida.';
+        $linhas[] = 'Ao confirmar, o número fica marcado como ocupado e a venda é reenviada com o próximo número livre.';
+
+        return implode("\n", $linhas);
     }
 
     private static function podeAlterarVenda(): bool

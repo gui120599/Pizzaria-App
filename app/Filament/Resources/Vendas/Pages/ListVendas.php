@@ -9,6 +9,7 @@ use App\Services\RelatorioVendasExportService;
 use Filament\Actions\Action;
 use Filament\Resources\Pages\ListRecords;
 use Filament\Schemas\Components\Tabs\Tab;
+use Filament\Support\Enums\Width;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Cache;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -16,6 +17,9 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 class ListVendas extends ListRecords
 {
     protected static string $resource = VendaResource::class;
+
+    /** A tabela tem muitas colunas e a linha de itens fiscais: usa a largura toda da tela. */
+    protected Width|string|null $maxContentWidth = Width::Full;
 
     /**
      * O Filament abre o agrupamento padrão em ordem crescente (e só na montagem

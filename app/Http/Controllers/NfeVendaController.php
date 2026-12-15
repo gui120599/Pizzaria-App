@@ -7,6 +7,7 @@ use App\Models\Venda;
 use App\Services\Nfe\ConferenciaFiscalVendaService;
 use App\Services\NfeIoService;
 use Illuminate\Contracts\View\View;
+use Illuminate\Http\Request;
 
 /**
  * Integração de emissão de NFC-e via nfse.io, extraída do antigo
@@ -55,12 +56,13 @@ class NfeVendaController extends Controller
     /**
      * Conferência fiscal: códigos de cada item e pagamento como vão para a
      * SEFAZ, com os campos errados destacados (ver ConferenciaFiscalVendaService).
+     * ?fragmento=1 devolve só o corpo, carregado na linha da tabela de vendas.
      */
-    public function conferenciaFiscal(int $id, ConferenciaFiscalVendaService $conferencia): View
+    public function conferenciaFiscal(Request $request, int $id, ConferenciaFiscalVendaService $conferencia): View
     {
         $venda = Venda::with(['cliente', 'sessaoCaixa.user', 'nfEmissaoAtual'])->findOrFail($id);
 
-        return view('vendaConferenciaFiscalPDF', [
+        return view($request->boolean('fragmento') ? 'nfe.conferencia-fiscal-conteudo' : 'vendaConferenciaFiscalPDF', [
             'venda' => $venda,
             'conferencia' => $conferencia->montar($venda),
             'retornoSefaz' => $conferencia->retornoSefaz($venda),
