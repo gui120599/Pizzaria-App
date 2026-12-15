@@ -340,6 +340,7 @@ Route::middleware('auth')->group(function () {
     Route::get('AtualizarValoresdaVenda', [VendaController::class, 'AtualizarValoresdaVenda'])->middleware('permission:operar:venda');
     Route::get('/Venda/{id}/Gerar-NFE', [NfeVendaController::class, 'enviarNfe'])->name('venda.gerar_NFE')->middleware('permission:emitir:nfe');
     Route::get('/Venda/{id}/Gerar-JSONNFE', [NfeVendaController::class, 'jsonNFE'])->name('venda.gerar_JSONNFE')->middleware('permission:emitir:nfe');
+    Route::get('/Venda/{id}/Conferencia-Fiscal', [NfeVendaController::class, 'conferenciaFiscal'])->name('venda.conferencia_fiscal')->middleware('permission:emitir:nfe');
     Route::get('/Venda/{id_nfe}/Imprimir-NFE', [NfeVendaController::class, 'imprimirNFE'])->name('venda.imprimir_NFE')->middleware('permission:emitir:nfe');
     Route::get('/Venda/{venda}/Buscar-NFE', [NfeVendaController::class, 'buscarNFE'])->name('venda.buscar_NFE')->middleware('permission:emitir:nfe');
     Route::get('/Venda/remover/{vendaId}/{idNfe}', [NfeVendaController::class, 'removerIdNfe'])->name('venda.removerIdNfe')->middleware('permission:emitir:nfe');

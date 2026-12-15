@@ -186,6 +186,20 @@ class VendasTable
                         ->url(fn (Venda $record) => OperarVenda::getUrl(['venda' => $record]))
                         ->visible(fn (Venda $record) => $record->venda_status === 'INICIADA'),
 
+                    Action::make('imprimir')
+                        ->label('Comprovante de venda')
+                        ->icon('heroicon-o-printer')
+                        ->url(fn (Venda $record): string => route('venda.imprimir', ['id' => $record->id]))
+                        ->openUrlInNewTab()
+                        ->visible(fn (): bool => auth()->user()?->can('view:venda') ?? false),
+
+                    Action::make('conferenciaFiscal')
+                        ->label('Conferência fiscal')
+                        ->icon('heroicon-o-clipboard-document-check')
+                        ->url(fn (Venda $record): string => route('venda.conferencia_fiscal', ['id' => $record->id]))
+                        ->openUrlInNewTab()
+                        ->visible(fn (): bool => self::podeEmitirNfe()),
+
                     Action::make('imprimirDanfe')
                         ->label('DANFE')
                         ->icon('heroicon-o-printer')

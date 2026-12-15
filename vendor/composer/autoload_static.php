@@ -2452,6 +2452,7 @@ class ComposerStaticInit5ab1db59f69ab376e1219686675b6f06
         'App\\Services\\MovimentacaoCaixaService' => __DIR__ . '/../..' . '/app/Services/MovimentacaoCaixaService.php',
         'App\\Services\\NfeIoService' => __DIR__ . '/../..' . '/app/Services/NfeIoService.php',
         'App\\Services\\Nfe\\CompradorNfceService' => __DIR__ . '/../..' . '/app/Services/Nfe/CompradorNfceService.php',
+        'App\\Services\\Nfe\\ConferenciaFiscalVendaService' => __DIR__ . '/../..' . '/app/Services/Nfe/ConferenciaFiscalVendaService.php',
         'App\\Services\\Nfe\\DanfeService' => __DIR__ . '/../..' . '/app/Services/Nfe/DanfeService.php',
         'App\\Services\\Nfe\\Dto\\NfeDuplicata' => __DIR__ . '/../..' . '/app/Services/Nfe/Dto/NfeDuplicata.php',
         'App\\Services\\Nfe\\Dto\\NfeEmitente' => __DIR__ . '/../..' . '/app/Services/Nfe/Dto/NfeEmitente.php',

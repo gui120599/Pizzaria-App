@@ -1454,6 +1454,7 @@ return array(
     'App\\Services\\MovimentacaoCaixaService' => $baseDir . '/app/Services/MovimentacaoCaixaService.php',
     'App\\Services\\NfeIoService' => $baseDir . '/app/Services/NfeIoService.php',
     'App\\Services\\Nfe\\CompradorNfceService' => $baseDir . '/app/Services/Nfe/CompradorNfceService.php',
+    'App\\Services\\Nfe\\ConferenciaFiscalVendaService' => $baseDir . '/app/Services/Nfe/ConferenciaFiscalVendaService.php',
     'App\\Services\\Nfe\\DanfeService' => $baseDir . '/app/Services/Nfe/DanfeService.php',
     'App\\Services\\Nfe\\Dto\\NfeDuplicata' => $baseDir . '/app/Services/Nfe/Dto/NfeDuplicata.php',
     'App\\Services\\Nfe\\Dto\\NfeEmitente' => $baseDir . '/app/Services/Nfe/Dto/NfeEmitente.php',
