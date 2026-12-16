@@ -121,10 +121,19 @@ class ConferenciaFiscalVendaService
         }
 
         try {
-            return NfEmissao::motivoDoRetorno($this->nfeIoService->consultarStatus($venda->venda_id_nfe));
+            $retorno = $this->nfeIoService->consultarStatus($venda->venda_id_nfe);
         } catch (Throwable) {
             return null;
         }
+
+        $motivo = NfEmissao::motivoDoRetorno($retorno);
+
+        // Grava o motivo achado na consulta: as ações da tabela (ex.: reemitir por duplicidade) dependem dele.
+        if ($motivo !== null) {
+            NfEmissao::espelharStatus($venda->venda_id_nfe, (string) $retorno['status'], $motivo);
+        }
+
+        return $motivo;
     }
 
     /**

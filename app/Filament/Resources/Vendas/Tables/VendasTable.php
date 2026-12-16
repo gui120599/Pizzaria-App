@@ -267,6 +267,7 @@ class VendasTable
                                 ->send();
                         }),
 
+                    self::acaoVincularNotaAutorizada(),
                     self::acaoReemitirComNovoNumero(),
 
                     self::acaoAlterarVenda(),
@@ -434,6 +435,75 @@ class VendasTable
             });
     }
 
+    /**
+     * O que os webhooks da NFe.io dizem da nota que ocupa o número: se for
+     * desta própria venda, reemitir geraria uma segunda NFC-e para ela.
+     *
+     * @return list<string>
+     */
+    private static function linhasDaNotaQueOcupaONumero(Venda $venda): array
+    {
+        $nota = app(ReenvioNfeService::class)->notaQueOcupaONumero($venda);
+
+        if ($nota === null) {
+            return ['Essa nota não aparece nos retornos da NFe.io recebidos aqui. Antes de reemitir, consulte a chave na consulta pública de NFC-e da SEFAZ: se o valor e a data forem desta venda, ela já tem nota e não deve ser reemitida.'];
+        }
+
+        $valor = $nota['valor'] !== null ? ', valor '.self::moeda($nota['valor']) : '';
+        $linhas = ["Achei a nota nos retornos da NFe.io: id {$nota['invoice_id']}, status {$nota['status']}{$valor}, recebida em {$nota['recebido_em']?->format('d/m/Y H:i')}."];
+
+        $linhas[] = match (true) {
+            $nota['venda_id'] === $venda->id => 'Ela é desta própria venda (a 1ª tentativa foi autorizada). Use "Vincular nota já autorizada" e não reemita.',
+            $nota['venda_id'] !== null => "Ela é da venda #{$nota['venda_id']}: o número é de outra venda, então pode reemitir esta com novo número.",
+            default => 'Ela não está ligada a nenhuma venda: provavelmente é a 1ª tentativa desta. Se o valor for '.self::moeda((float) $venda->venda_valor_total).', use "Vincular nota já autorizada" e não reemita.',
+        };
+
+        return $linhas;
+    }
+
+    /**
+     * A SEFAZ recusou por duplicidade, mas a nota que ocupa o número é desta
+     * venda: liga a venda a ela em vez de emitir outra.
+     */
+    private static function acaoVincularNotaAutorizada(): Action
+    {
+        return Action::make('vincularNotaAutorizada')
+            ->label('Vincular nota já autorizada')
+            ->icon('heroicon-o-link')
+            ->color('success')
+            ->authorize(fn (): bool => self::podeEmitirNfe())
+            ->visible(fn (Venda $record): bool => self::podeEmitirNfe() && app(ReenvioNfeService::class)->notaQueOcupaONumero($record) !== null)
+            ->requiresConfirmation()
+            ->modalHeading('Usar a NFC-e já autorizada com este número')
+            ->modalDescription(fn (Venda $record): HtmlString => new HtmlString(nl2br(e(implode("\n", [
+                ...self::linhasDaNotaQueOcupaONumero($record),
+                'Ao confirmar, a venda passa a apontar para essa nota (autorizada) e nenhuma nota nova é emitida. Use só se a nota for desta venda.',
+            ])))))
+            ->modalSubmitActionLabel('Vincular nota')
+            ->action(function (Venda $record, ReenvioNfeService $reenvio): void {
+                $nota = $reenvio->notaQueOcupaONumero($record);
+
+                try {
+                    if ($nota === null) {
+                        throw new NfeIoException('A nota que ocupa o número não foi encontrada.');
+                    }
+
+                    $reenvio->vincularNotaAutorizada($record, $nota['invoice_id']);
+                } catch (NfeIoException $e) {
+                    Notification::make()->title('Não foi possível vincular a nota')->body($e->getMessage())->danger()->send();
+
+                    return;
+                }
+
+                Notification::make()->title('Venda ligada à NFC-e autorizada')->success()->send();
+            });
+    }
+
+    private static function moeda(float $valor): string
+    {
+        return 'R$ '.number_format($valor, 2, ',', '.');
+    }
+
     private static function descricaoDaDuplicidade(Venda $venda): string
     {
         $emissao = $venda->nfEmissaoAtual;
@@ -452,7 +522,7 @@ class VendasTable
             $linhas[] = "Provável origem: a venda #{$vendaDaNumeracaoAntiga->id} teve NFC-e autorizada com esse número na numeração antiga (número = id da venda).";
         }
 
-        $linhas[] = 'Antes de continuar, confira na consulta da NFC-e (SEFAZ) se a nota dessa chave não é desta própria venda: se for, a venda já tem nota e não deve ser reemitida.';
+        $linhas = [...$linhas, ...self::linhasDaNotaQueOcupaONumero($venda)];
         $linhas[] = 'Ao confirmar, o número fica marcado como ocupado e a venda é reenviada com o próximo número livre.';
 
         return implode("\n", $linhas);

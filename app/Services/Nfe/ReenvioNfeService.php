@@ -5,8 +5,10 @@ namespace App\Services\Nfe;
 use App\Exceptions\NfeIoException;
 use App\Models\Empresa;
 use App\Models\NfEmissao;
+use App\Models\NfeWebhook;
 use App\Models\Venda;
 use App\Services\NfeIoService;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
@@ -125,6 +127,93 @@ class ReenvioNfeService
         });
 
         return $this->reenviar($venda->fresh());
+    }
+
+    /**
+     * Nota que já ocupa o número recusado por duplicidade, achada nos webhooks
+     * da NFe.io: pela chave informada na rejeição ou por outra nota autorizada
+     * com o mesmo número. O caso comum é a própria venda: a 1ª tentativa foi
+     * autorizada, mas o retorno não chegou e o reenvio saiu com outra chave.
+     *
+     * @return array{invoice_id: string, venda_id: ?int, status: ?string, recebido_em: Carbon, valor: ?float, pela_chave: bool}|null
+     */
+    public function notaQueOcupaONumero(Venda $venda): ?array
+    {
+        $emissao = $venda->nfEmissaoAtual;
+
+        if (! $emissao?->rejeitadaPorDuplicidade()) {
+            return null;
+        }
+
+        $chave = $emissao->chaveDaDuplicidade();
+
+        $webhook = NfeWebhook::query()
+            ->whereNotNull('nfw_invoice_id')
+            ->where('nfw_invoice_id', '!=', (string) $emissao->nfeio_id)
+            ->where(function ($query) use ($chave, $emissao): void {
+                if ($chave !== null) {
+                    $query->where('nfw_payload', 'like', "%{$chave}%");
+                }
+
+                $query->orWhere(fn ($query) => $query
+                    ->where('nfw_payload->number', $emissao->numero)
+                    ->where('nfw_payload->status', NfEmissao::STATUS_AUTORIZADA));
+            })
+            ->latest('id')
+            ->first();
+
+        if (! $webhook) {
+            return null;
+        }
+
+        $payload = $webhook->nfw_payload ?? [];
+        $valor = data_get($payload, 'totals.icms.invoiceAmount') ?? data_get($payload, 'totalAmount') ?? data_get($payload, 'amount');
+
+        return [
+            'invoice_id' => (string) $webhook->nfw_invoice_id,
+            'venda_id' => Venda::where('venda_id_nfe', $webhook->nfw_invoice_id)->value('id') ?? $webhook->nfw_venda_id,
+            'status' => $payload['status'] ?? null,
+            'recebido_em' => $webhook->created_at,
+            'valor' => is_numeric($valor) ? (float) $valor : null,
+            'pela_chave' => $chave !== null && str_contains(json_encode($payload) ?: '', $chave),
+        ];
+    }
+
+    /**
+     * Assume como nota desta venda a NFC-e já autorizada que ocupa o número
+     * (em vez de emitir outra): confere na NFe.io que ela está autorizada com
+     * o mesmo número e não pertence a outra venda.
+     *
+     * @throws NfeIoException
+     */
+    public function vincularNotaAutorizada(Venda $venda, string $invoiceId): void
+    {
+        $emissao = $venda->nfEmissaoAtual;
+
+        if (! $emissao?->rejeitadaPorDuplicidade()) {
+            throw new NfeIoException('A NFC-e desta venda não foi recusada por duplicidade de número.');
+        }
+
+        if ($outraVenda = Venda::where('venda_id_nfe', $invoiceId)->whereKeyNot($venda->id)->value('id')) {
+            throw new NfeIoException("Essa nota já está ligada à venda #{$outraVenda}.");
+        }
+
+        $retorno = $this->nfe->consultarStatus($invoiceId);
+        $status = $retorno['status'] ?? null;
+
+        if (! in_array($status, ['Issued', 'IssuedContingency'], true)) {
+            throw new NfeIoException('A nota encontrada não está autorizada na NFe.io (status: '.($status ?? 'desconhecido').').');
+        }
+
+        if (isset($retorno['number']) && (int) $retorno['number'] !== (int) $emissao->numero) {
+            throw new NfeIoException("A nota encontrada tem o número {$retorno['number']}, não {$emissao->numero}.");
+        }
+
+        DB::transaction(function () use ($venda, $emissao, $invoiceId, $status): void {
+            $emissao->nfeio_id = $invoiceId;
+            $emissao->atualizarStatus(NfEmissao::STATUS_AUTORIZADA);
+            $venda->update(['venda_id_nfe' => $invoiceId, 'venda_status_nfe' => $status]);
+        });
     }
 
     /**
