@@ -154,7 +154,7 @@ class NfeIoService
         }
 
         if (filled($status)) {
-            NfEmissao::espelharStatus($venda->venda_id_nfe, $status, NfEmissao::motivoDoRetorno($data));
+            NfEmissao::espelharStatus($venda->venda_id_nfe, $status, NfEmissao::motivoDoRetorno($data), NfEmissao::chaveDoRetorno($data));
         }
 
         return $status ?? $venda->venda_status_nfe ?? 'Processing';
@@ -170,6 +170,45 @@ class NfeIoService
         if ($response->failed()) {
             throw new NfeIoException('Falha ao solicitar cancelamento da NFC-e: '.$response->body(), $response->json());
         }
+    }
+
+    /** A listagem da NFe.io recusa limit >= 50. */
+    public const LIMITE_LISTAGEM = 49;
+
+    /**
+     * Lista as NFC-e da empresa na NFe.io, da mais recente para a mais antiga.
+     * Paginação por cursor: startingAfter (próxima página) ou endingBefore
+     * (anterior), com o id da última/primeira nota da página. O filtro $busca
+     * usa a sintaxe da API (ex.: status:"Error", number:32906).
+     *
+     * @return array{notas: list<array<string, mixed>>, ha_mais: bool}
+     *
+     * @throws NfeIoException
+     */
+    public function listarNotas(?string $busca = null, ?string $depoisDe = null, ?string $antesDe = null, int $limite = self::LIMITE_LISTAGEM): array
+    {
+        ['companyId' => $companyId, 'apiKey' => $apiKey] = $this->credenciais();
+
+        $parametros = array_filter([
+            'environment' => Empresa::first()?->empresa_api_nfeio_ambiente ?: 'production',
+            'limit' => min($limite, self::LIMITE_LISTAGEM),
+            'q' => $busca,
+            'startingAfter' => $depoisDe,
+            'endingBefore' => $antesDe,
+        ], fn ($valor): bool => filled($valor));
+
+        $response = $this->client($apiKey)
+            ->timeout(30)
+            ->get(self::BASE_URL."/companies/{$companyId}/consumerinvoices", $parametros);
+
+        if ($response->failed()) {
+            throw new NfeIoException('Falha ao listar as NFC-e na NFe.io: '.($response->json('errors.0.message') ?? $response->json('message') ?? $response->body()), $response->json());
+        }
+
+        return [
+            'notas' => array_values($response->json('consumerInvoices') ?? []),
+            'ha_mais' => (bool) $response->json('hasMore'),
+        ];
     }
 
     /** GET .../pdf devolve um JSON com {"uri": "..."} apontando pro PDF real (confirmado em resources/views/nfePDF.blade.php). */

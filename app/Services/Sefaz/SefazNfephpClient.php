@@ -71,6 +71,28 @@ class SefazNfephpClient implements SefazClient
     }
 
     /** @throws SefazAutenticacaoException se o certificado não abrir com a senha salva */
+    public function consultarSituacao(string $chave): array
+    {
+        $tools = $this->tools();
+        $tools->model((int) substr($chave, 20, 2) === 65 ? 65 : 55);
+
+        try {
+            $resposta = $this->chamar(fn (): string => $tools->sefazConsultaChave($chave), 'consulta de situação');
+        } finally {
+            $tools->model(55);
+        }
+
+        // O protNFe (quando existe) traz o cStat da nota; o primeiro cStat é o do retorno da consulta.
+        preg_match_all('/<cStat>(\d+)<\/cStat>\s*<xMotivo>([^<]*)<\/xMotivo>/', $resposta, $status, PREG_SET_ORDER);
+        $ultimo = end($status) ?: [null, '', 'Resposta sem cStat'];
+
+        return [
+            'cstat' => (string) $ultimo[1],
+            'motivo' => html_entity_decode((string) $ultimo[2]),
+            'protocolo' => preg_match('/<nProt>(\d+)<\/nProt>/', $resposta, $protocolo) ? $protocolo[1] : null,
+        ];
+    }
+
     private function tools(): Tools
     {
         return $this->tools ??= $this->montarTools($this->empresa);

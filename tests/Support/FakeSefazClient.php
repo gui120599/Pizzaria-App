@@ -176,4 +176,28 @@ class FakeSefazClient implements SefazClient
             $this->porChave[$chave] = $this->liberarAposManifestar[$chave];
         }
     }
+
+    /** @var array<string, array{cstat: string, motivo: string, protocolo: ?string}> */
+    private array $situacoes = [];
+
+    /** @var string[] */
+    public array $situacoesConsultadas = [];
+
+    public function comSituacao(string $chave, string $cstat, string $motivo = '', ?string $protocolo = null): static
+    {
+        $this->situacoes[$chave] = ['cstat' => $cstat, 'motivo' => $motivo, 'protocolo' => $protocolo];
+
+        return $this;
+    }
+
+    public function consultarSituacao(string $chave): array
+    {
+        $this->situacoesConsultadas[] = $chave;
+
+        if ($this->indisponivel) {
+            throw new SefazIndisponivelException('SEFAZ indisponível (fake)');
+        }
+
+        return $this->situacoes[$chave] ?? ['cstat' => '217', 'motivo' => 'Rejeição: NF-e não consta na base de dados da SEFAZ', 'protocolo' => null];
+    }
 }

@@ -130,7 +130,7 @@ class ConferenciaFiscalVendaService
 
         // Grava o motivo achado na consulta: as ações da tabela (ex.: reemitir por duplicidade) dependem dele.
         if ($motivo !== null) {
-            NfEmissao::espelharStatus($venda->venda_id_nfe, (string) $retorno['status'], $motivo);
+            NfEmissao::espelharStatus($venda->venda_id_nfe, (string) $retorno['status'], $motivo, NfEmissao::chaveDoRetorno($retorno));
         }
 
         return $motivo;

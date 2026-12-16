@@ -5,20 +5,24 @@ namespace Tests\Feature;
 use App\Enums\ProdutoTipoEnum;
 use App\Exceptions\NfeIoException;
 use App\Filament\Resources\Vendas\Pages\ListVendas;
+use App\Filament\Resources\Vendas\Tables\Actions\ConferirNfceNaSefazAction;
 use App\Models\Categoria;
 use App\Models\Empresa;
 use App\Models\ItensVenda;
 use App\Models\NfEmissao;
-use App\Models\NfeWebhook;
 use App\Models\Produto;
 use App\Models\User;
 use App\Models\Venda;
 use App\Services\Nfe\ConferenciaFiscalVendaService;
+use App\Services\Nfe\ConferenciaSefazNfceService;
+use App\Services\Nfe\NfNumeracaoService;
 use App\Services\Nfe\ReenvioNfeService;
 use App\Services\NfeIoService;
+use App\Services\Sefaz\Contracts\SefazClient;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Livewire\Livewire;
+use Tests\Support\FakeSefazClient;
 use Tests\TestCase;
 
 /**
@@ -34,7 +38,9 @@ class NfeRejeicaoDuplicidadeTest extends TestCase
     /** @var array<string, array<string, mixed>> respostas da NFe.io por URL (sem o https://), trocáveis no meio do teste */
     private array $respostas = [];
 
-    private const MOTIVO_DUPLICIDADE = 'Rejeicao: Duplicidade de NF-e, com diferenca na Chave de Acesso [chNFe:52261223077901000187650010000000071000000077]';
+    private const CHAVE_DUPLICADA = '52261211222333000181650010000000071000000077';
+
+    private const MOTIVO_DUPLICIDADE = 'Rejeicao: Duplicidade de NF-e, com diferenca na Chave de Acesso [chNFe:'.self::CHAVE_DUPLICADA.']';
 
     protected function setUp(): void
     {
@@ -49,8 +55,21 @@ class NfeRejeicaoDuplicidadeTest extends TestCase
         ]);
 
         Http::preventStrayRequests();
-        Http::fake(fn ($request) => Http::response($this->respostas[preg_replace('#^https://#', '', $request->url())] ?? ['message' => 'sem fake'], isset($this->respostas[preg_replace('#^https://#', '', $request->url())]) ? 200 : 500));
+        Http::fake(function ($request) {
+            $url = preg_replace('#^https://#', '', $request->url());
+
+            // Listagem (GET com query string): uma resposta por teste em $respostas['lista'].
+            if (str_contains($url, 'consumerinvoices?')) {
+                return Http::response($this->respostas['lista'] ?? ['consumerInvoices' => [], 'hasMore' => false]);
+            }
+
+            return Http::response($this->respostas[$url] ?? ['message' => 'sem fake'], isset($this->respostas[$url]) ? 200 : 500);
+        });
+
+        $this->app->instance(SefazClient::class, $this->sefaz = new FakeSefazClient);
     }
+
+    private FakeSefazClient $sefaz;
 
     private function venda(): Venda
     {
@@ -77,6 +96,8 @@ class NfeRejeicaoDuplicidadeTest extends TestCase
             self::URL_EMISSAO.'/inv-1' => $this->retornoComErro(self::MOTIVO_DUPLICIDADE),
         ];
 
+        // Número 7: o da chave CHAVE_DUPLICADA.
+        app(NfNumeracaoService::class)->definirUltimoNumero(6);
         $venda = $this->venda();
         app(NfeIoService::class)->emitir($venda);
         app(NfeIoService::class)->sincronizarStatusLocal($venda->fresh());
@@ -107,7 +128,7 @@ class NfeRejeicaoDuplicidadeTest extends TestCase
         $this->assertSame('Error', $venda->venda_status_nfe);
         $this->assertSame(self::MOTIVO_DUPLICIDADE, $venda->nfEmissaoAtual->motivo_rejeicao);
         $this->assertTrue($venda->nfEmissaoAtual->rejeitadaPorDuplicidade());
-        $this->assertSame('52261223077901000187650010000000071000000077', $venda->nfEmissaoAtual->chaveDaDuplicidade());
+        $this->assertSame(self::CHAVE_DUPLICADA, $venda->nfEmissaoAtual->chaveDaDuplicidade());
     }
 
     public function test_nota_autorizada_nao_guarda_falha_antiga_do_historico(): void
@@ -204,49 +225,71 @@ class NfeRejeicaoDuplicidadeTest extends TestCase
         Livewire::test(ListVendas::class)->assertTableActionVisible('reemitirComNovoNumero', $venda);
     }
 
-    public function test_nota_da_propria_venda_e_vinculada_em_vez_de_reemitida(): void
+    /** A 1ª tentativa (inv-0) com o número da venda: a chave da rejeição de duplicidade é a dela. */
+    private function comPrimeiraTentativa(int $numero, string $status = 'Error'): void
     {
-        $venda = $this->vendaRecusadaPorDuplicidade();
-        $numero = $venda->nfEmissaoAtual->numero;
-
-        // 1ª tentativa (inv-0) foi autorizada; o retorno chegou pelo webhook com a chave da rejeição.
-        NfeWebhook::create([
-            'nfw_evento' => 'issued_successfully',
-            'nfw_invoice_id' => 'inv-0',
-            'nfw_venda_id' => $venda->id,
-            'nfw_payload' => ['id' => 'inv-0', 'status' => 'Issued', 'number' => $numero, 'accessKey' => '52261223077901000187650010000000071000000077'],
-        ]);
-        $this->respostas[self::URL_EMISSAO.'/inv-0'] = ['id' => 'inv-0', 'status' => 'Issued', 'number' => $numero];
-
-        Livewire::test(ListVendas::class)
-            ->assertTableActionVisible('vincularNotaAutorizada', $venda)
-            ->callTableAction('vincularNotaAutorizada', $venda)
-            ->assertNotified('Venda ligada à NFC-e autorizada');
-
-        $venda->refresh();
-        $this->assertSame('inv-0', $venda->venda_id_nfe);
-        $this->assertSame('Issued', $venda->venda_status_nfe);
-        $this->assertSame(NfEmissao::STATUS_AUTORIZADA, $venda->nfEmissaoAtual->status);
-        $this->assertSame($numero, $venda->nfEmissaoAtual->numero);
-        $this->assertNull($venda->nfEmissaoAtual->motivo_rejeicao);
+        $this->respostas['lista'] = ['hasMore' => false, 'consumerInvoices' => [
+            ['id' => 'inv-1', 'serie' => 1, 'number' => $numero, 'status' => 'Error', 'authorization' => ['accessKey' => '52261211222333000181650010000000071999999990'], 'totals' => ['icms' => ['invoiceAmount' => 40]]],
+            ['id' => 'inv-0', 'serie' => 1, 'number' => $numero, 'status' => $status, 'authorization' => ['accessKey' => self::CHAVE_DUPLICADA], 'totals' => ['icms' => ['invoiceAmount' => 40]]],
+        ]];
     }
 
-    public function test_vincular_recusa_nota_que_nao_esta_autorizada(): void
+    public function test_conferir_na_sefaz_registra_a_nota_autorizada_da_propria_venda(): void
     {
         $venda = $this->vendaRecusadaPorDuplicidade();
-        $this->respostas[self::URL_EMISSAO.'/inv-0'] = ['id' => 'inv-0', 'status' => 'Cancelled', 'number' => $venda->nfEmissaoAtual->numero];
+        $this->comPrimeiraTentativa($venda->nfEmissaoAtual->numero);
+        $this->sefaz->comSituacao(self::CHAVE_DUPLICADA, '100', 'Autorizado o uso da NF-e', '152261289479896');
+
+        Livewire::test(ListVendas::class)
+            ->assertTableActionVisible(ConferirNfceNaSefazAction::NAME, $venda)
+            ->callTableAction(ConferirNfceNaSefazAction::NAME, $venda)
+            ->assertNotified('NFC-e nº '.$venda->nfEmissaoAtual->numero.' registrada como autorizada');
+
+        $venda->refresh();
+        $emissao = $venda->nfEmissaoAtual;
+        $this->assertSame('inv-0', $venda->venda_id_nfe);
+        $this->assertSame('Issued', $venda->venda_status_nfe);
+        $this->assertSame(NfEmissao::STATUS_AUTORIZADA, $emissao->status);
+        $this->assertSame(self::CHAVE_DUPLICADA, $emissao->chave_acesso);
+        $this->assertSame('152261289479896', $emissao->protocolo_autorizacao);
+        $this->assertNull($emissao->motivo_rejeicao);
+    }
+
+    public function test_reemitir_e_recusado_quando_a_nota_ja_esta_autorizada_na_sefaz(): void
+    {
+        $venda = $this->vendaRecusadaPorDuplicidade();
+        $this->comPrimeiraTentativa($venda->nfEmissaoAtual->numero);
+        $this->sefaz->comSituacao(self::CHAVE_DUPLICADA, '100', 'Autorizado o uso da NF-e', '152261289479896');
+
+        try {
+            app(ReenvioNfeService::class)->reemitirComNovoNumero($venda);
+            $this->fail('Deveria recusar a reemissão.');
+        } catch (NfeIoException $e) {
+            $this->assertStringContainsString('já está autorizada na SEFAZ', $e->getMessage());
+        }
+
+        $this->assertSame(NfEmissao::STATUS_COM_ERRO[0], $venda->fresh()->nfEmissaoAtual->status);
+    }
+
+    public function test_conferir_sem_nota_autorizada_nao_registra_nada(): void
+    {
+        $venda = $this->vendaRecusadaPorDuplicidade();
+        $this->comPrimeiraTentativa($venda->nfEmissaoAtual->numero);
+
+        Livewire::test(ListVendas::class)
+            ->mountTableAction(ConferirNfceNaSefazAction::NAME, $venda)
+            ->assertMountedActionModalSee('o número continua livre');
+
+        $this->assertSame('Error', $venda->fresh()->nfEmissaoAtual->status);
+        $this->assertContains(self::CHAVE_DUPLICADA, $this->sefaz->situacoesConsultadas);
+    }
+
+    public function test_chave_de_outro_numero_nao_e_registrada(): void
+    {
+        $venda = $this->vendaRecusadaPorDuplicidade();
 
         $this->expectException(NfeIoException::class);
 
-        app(ReenvioNfeService::class)->vincularNotaAutorizada($venda, 'inv-0');
-    }
-
-    public function test_sem_nota_nos_webhooks_nao_oferece_vincular(): void
-    {
-        $venda = $this->vendaRecusadaPorDuplicidade();
-
-        Livewire::test(ListVendas::class)
-            ->assertTableActionHidden('vincularNotaAutorizada', $venda)
-            ->assertTableActionVisible('reemitirComNovoNumero', $venda);
+        app(ConferenciaSefazNfceService::class)->registrarAutorizada($venda->nfEmissaoAtual, ['chave' => '52261211222333000181650010000009991000000077', 'protocolo' => '1', 'nfeio_id' => null]);
     }
 }
