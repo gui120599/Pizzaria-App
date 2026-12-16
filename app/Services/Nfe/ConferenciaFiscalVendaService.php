@@ -42,6 +42,9 @@ class ConferenciaFiscalVendaService
     /** CSOSN de mercadoria com substituição tributária: exigem CEST. */
     private const CSOSN_COM_ST = ['201', '202', '203', '500'];
 
+    /** Único CSOSN cujo grupo na NFC-e tem base de cálculo do ICMS (vBC). */
+    private const CSOSN_COM_BASE_ICMS = '900';
+
     private const METODOS_COM_CARTAO = ['creditcard', 'debitcard', 'instantpayment'];
 
     public function __construct(private readonly NfeIoService $nfeIoService) {}
@@ -51,7 +54,7 @@ class ConferenciaFiscalVendaService
      *     erro_montagem: ?string,
      *     itens: array<int, array<string, mixed>>,
      *     pagamentos: array<int, array<string, mixed>>,
-     *     totais: array{itens: float, pagamentos: float, troco: float, venda: float},
+     *     totais: array{itens: float, pagamentos: float, troco: float, venda: float, icms_base: float, icms_valor: float},
      *     alertas_gerais: array<int, array{nivel: string, mensagem: string}>,
      *     qtd_erros: int,
      *     qtd_avisos: int,
@@ -66,7 +69,7 @@ class ConferenciaFiscalVendaService
                 'erro_montagem' => 'Não foi possível montar a nota desta venda: '.$e->getMessage(),
                 'itens' => [],
                 'pagamentos' => [],
-                'totais' => ['itens' => 0.0, 'pagamentos' => 0.0, 'troco' => 0.0, 'venda' => (float) $venda->venda_valor_total],
+                'totais' => ['itens' => 0.0, 'pagamentos' => 0.0, 'troco' => 0.0, 'venda' => (float) $venda->venda_valor_total, 'icms_base' => 0.0, 'icms_valor' => 0.0],
                 'alertas_gerais' => [],
                 'qtd_erros' => 1,
                 'qtd_avisos' => 0,
@@ -82,6 +85,8 @@ class ConferenciaFiscalVendaService
             'pagamentos' => round(collect($pagamentos)->sum('valor'), 2),
             'troco' => round((float) ($grupoPagamento['payback'] ?? 0), 2),
             'venda' => round((float) $venda->venda_valor_total, 2),
+            'icms_base' => round(collect($itens)->sum('icms_base'), 2),
+            'icms_valor' => round(collect($itens)->sum('icms_valor'), 2),
         ];
 
         $alertasGerais = $this->conferirTotais($totais, $itens === []);
@@ -145,6 +150,9 @@ class ConferenciaFiscalVendaService
             'valor_bruto' => (float) ($item['totalAmount'] ?? 0),
             'desconto' => (float) ($item['discountAmount'] ?? 0),
             'outros' => (float) ($item['othersAmount'] ?? 0),
+            'icms_base' => (float) ($icms['baseTax'] ?? 0),
+            'icms_aliquota' => (float) ($icms['rate'] ?? 0),
+            'icms_valor' => (float) ($icms['amount'] ?? 0),
         ];
 
         $linha['valor_liquido'] = round($linha['valor_bruto'] - $linha['desconto'] + $linha['outros'], 2);
@@ -191,7 +199,11 @@ class ConferenciaFiscalVendaService
         if ($linha['csosn'] === null) {
             $erro('csosn', 'CSOSN não informado.');
         } elseif (! in_array($linha['csosn'], self::CSOSN_VALIDOS, true)) {
-            $erro('csosn', "CSOSN \"{$linha['csosn']}\" inválido (válidos: ".implode(', ', self::CSOSN_VALIDOS).').');
+            // "000", "00", "40"… são CST do regime normal, não CSOSN do Simples Nacional.
+            $dica = preg_match('/^\d{2,3}$/', $linha['csosn']) && strlen(ltrim($linha['csosn'], '0')) <= 2
+                ? ' Parece um CST do regime normal; no Simples Nacional use CSOSN (102 sem ST, 500 com ST).'
+                : '';
+            $erro('csosn', "CSOSN \"{$linha['csosn']}\" inválido (válidos: ".implode(', ', self::CSOSN_VALIDOS).").{$dica}");
         }
 
         $temSt = in_array($linha['csosn'], self::CSOSN_COM_ST, true);
@@ -228,7 +240,48 @@ class ConferenciaFiscalVendaService
             $erro('valor_unitario', 'Valor unitário zerado.');
         }
 
+        $this->conferirIcms($linha, $erro, $aviso);
+
         return $alertas;
+    }
+
+    /**
+     * Base e valor do ICMS do item. No Simples Nacional só o CSOSN 900 leva
+     * base de cálculo (vBC) no item; nos demais a base enviada não entra no
+     * XML do item mas entra no total da nota, e a SEFAZ recusa com "Total da
+     * BC ICMS difere do somatório dos itens".
+     *
+     * @param  array<string, mixed>  $linha
+     * @param  callable(string, string): void  $erro
+     * @param  callable(string, string): void  $aviso
+     */
+    private function conferirIcms(array $linha, callable $erro, callable $aviso): void
+    {
+        $formatar = fn (float $valor): string => 'R$ '.number_format($valor, 2, ',', '.');
+
+        if ($linha['icms_base'] > 0 && $linha['csosn'] !== self::CSOSN_COM_BASE_ICMS) {
+            $csosn = $linha['csosn'] ?? 'vazio';
+            $erro('icms_base', "Vai com base de ICMS ({$formatar($linha['icms_base'])}), mas o CSOSN {$csosn} não tem base na NFC-e (só o 900 tem): "
+                .'é o que causa "Total da BC ICMS difere do somatório dos itens". Corrija o CSOSN do produto (102 sem ST, 500 com ST).');
+
+            return;
+        }
+
+        if ($linha['csosn'] !== self::CSOSN_COM_BASE_ICMS) {
+            return;
+        }
+
+        if ($linha['icms_base'] <= 0) {
+            $aviso('icms_base', 'CSOSN 900 com base de ICMS zerada.');
+        } elseif (abs(round($linha['icms_base'] - $linha['valor_liquido'], 2)) > 0.01) {
+            $aviso('icms_base', "Base de ICMS ({$formatar($linha['icms_base'])}) diferente do valor do item na nota ({$formatar($linha['valor_liquido'])}).");
+        }
+
+        $esperado = round($linha['icms_base'] * $linha['icms_aliquota'] / 100, 2);
+
+        if (abs($esperado - $linha['icms_valor']) > 0.01) {
+            $aviso('icms_valor', "Valor do ICMS ({$formatar($linha['icms_valor'])}) diferente de base × alíquota ({$formatar($esperado)}).");
+        }
     }
 
     /**

@@ -80,6 +80,9 @@
                     <th>CSOSN</th>
                     <th>Orig.</th>
                     <th>Un.</th>
+                    <th class="num">BC ICMS</th>
+                    <th class="num">Alíq.</th>
+                    <th class="num">ICMS</th>
                     <th class="num">Qtd.</th>
                     <th class="num">Unitário</th>
                     <th class="num">Bruto</th>
@@ -101,7 +104,10 @@
                         @foreach (['ncm', 'cest', 'cfop', 'csosn', 'origem', 'unidade'] as $campo)
                             <td class="cod {{ $classeCampo($item, $campo) }}">{!! $item[$campo] !== null ? e($item[$campo]) : '<span class="vazio">vazio</span>' !!}</td>
                         @endforeach
-                        <td class="num {{ $classeCampo($item, 'quantidade') }}">{{ $quantidade($item['quantidade']) }}</td>
+                        <td class="num {{ $classeCampo($item, 'icms_base') }}">{{ $item['icms_base'] > 0 ? $moeda($item['icms_base']) : '—' }}</td>
+                    <td class="num">{{ $item['icms_aliquota'] > 0 ? number_format($item['icms_aliquota'], 2, ',', '.').'%' : '—' }}</td>
+                    <td class="num {{ $classeCampo($item, 'icms_valor') }}">{{ $item['icms_valor'] > 0 ? $moeda($item['icms_valor']) : '—' }}</td>
+                    <td class="num {{ $classeCampo($item, 'quantidade') }}">{{ $quantidade($item['quantidade']) }}</td>
                         <td class="num {{ $classeCampo($item, 'valor_unitario') }}">{{ $moeda($item['valor_unitario']) }}</td>
                         <td class="num">{{ $moeda($item['valor_bruto']) }}</td>
                         <td class="num">{{ $item['desconto'] > 0 ? $moeda($item['desconto']) : '—' }}</td>
@@ -111,7 +117,7 @@
                     @if ($item['alertas'] !== [])
                         <tr class="alertas">
                             <td></td>
-                            <td colspan="14">
+                            <td colspan="17">
                                 @foreach ($item['alertas'] as $alerta)
                                     <span class="alerta alerta-{{ $alerta['nivel'] }}">{{ $alerta['nivel'] === 'erro' ? '✖' : '⚠' }} {{ $alerta['mensagem'] }}</span>
                                 @endforeach
@@ -185,6 +191,8 @@
             <tr><td>Total da nota (itens)</td><td class="num"><strong>{{ $moeda($conferencia['totais']['itens']) }}</strong></td></tr>
             <tr><td>Pagamentos</td><td class="num">{{ $moeda($conferencia['totais']['pagamentos']) }}</td></tr>
             <tr><td>Troco (inclui crédito EM HAVER)</td><td class="num">{{ $moeda($conferencia['totais']['troco']) }}</td></tr>
+            <tr><td>Base de ICMS (soma dos itens)</td><td class="num">{{ $moeda($conferencia['totais']['icms_base']) }}</td></tr>
+            <tr><td>ICMS (soma dos itens)</td><td class="num">{{ $moeda($conferencia['totais']['icms_valor']) }}</td></tr>
             <tr><td>Total da venda no sistema</td><td class="num">{{ $moeda($conferencia['totais']['venda']) }}</td></tr>
         </table>
 
