@@ -160,4 +160,31 @@ class ConferenciaFiscalVendaTest extends TestCase
 
         $this->assertStringNotContainsString('<html', $resposta->getContent());
     }
+
+    public function test_base_de_icms_em_csosn_sem_base_e_apontada(): void
+    {
+        // "000" é CST do regime normal: o item vai com base de ICMS, que só o CSOSN 900 tem.
+        $produto = $this->produto(['produto_CSOSN' => '000', 'produto_valor_percentual_icms' => 19]);
+
+        $conferencia = app(ConferenciaFiscalVendaService::class)->montar($this->venda($produto));
+        $item = $conferencia['itens'][0];
+
+        $this->assertEqualsWithDelta(50.0, $item['icms_base'], 0.001);
+        $this->assertContains('icms_base', $item['campos_com_erro']);
+        $this->assertTrue(collect($item['alertas'])->contains(fn (array $a): bool => $a['campo'] === 'icms_base' && str_contains($a['mensagem'], 'Total da BC ICMS')));
+        $this->assertTrue(collect($item['alertas'])->contains(fn (array $a): bool => $a['campo'] === 'csosn' && str_contains($a['mensagem'], 'CST do regime normal')));
+        $this->assertEqualsWithDelta(50.0, $conferencia['totais']['icms_base'], 0.001);
+    }
+
+    public function test_csosn_900_com_icms_coerente_nao_tem_alerta_de_icms(): void
+    {
+        $produto = $this->produto(['produto_CSOSN' => '900', 'produto_valor_percentual_icms' => 19]);
+        $venda = $this->venda($produto);
+        $venda->itensVenda()->update(['item_venda_valor_icms' => 9.50]);
+
+        $item = app(ConferenciaFiscalVendaService::class)->montar($venda->fresh())['itens'][0];
+
+        $this->assertSame([], collect($item['alertas'])->whereIn('campo', ['icms_base', 'icms_valor'])->all());
+        $this->assertEqualsWithDelta(9.50, $item['icms_valor'], 0.001);
+    }
 }
