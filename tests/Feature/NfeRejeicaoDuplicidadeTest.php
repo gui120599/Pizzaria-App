@@ -9,9 +9,11 @@ use App\Models\Categoria;
 use App\Models\Empresa;
 use App\Models\ItensVenda;
 use App\Models\NfEmissao;
+use App\Models\NfeWebhook;
 use App\Models\Produto;
 use App\Models\User;
 use App\Models\Venda;
+use App\Services\Nfe\ConferenciaFiscalVendaService;
 use App\Services\Nfe\ReenvioNfeService;
 use App\Services\NfeIoService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -187,5 +189,64 @@ class NfeRejeicaoDuplicidadeTest extends TestCase
         $this->expectException(NfeIoException::class);
 
         app(ReenvioNfeService::class)->reemitirComNovoNumero($venda->fresh());
+    }
+
+    public function test_conferencia_grava_o_motivo_e_libera_a_reemissao(): void
+    {
+        $this->respostas = [self::URL_EMISSAO => ['id' => 'inv-1', 'status' => 'Processing']];
+        $venda = $this->venda();
+        app(NfeIoService::class)->emitir($venda);
+        $venda->update(['venda_status_nfe' => 'Error']);
+        $this->respostas[self::URL_EMISSAO.'/inv-1'] = $this->retornoComErro(self::MOTIVO_DUPLICIDADE);
+
+        $this->assertSame(self::MOTIVO_DUPLICIDADE, app(ConferenciaFiscalVendaService::class)->retornoSefaz($venda->fresh()));
+
+        Livewire::test(ListVendas::class)->assertTableActionVisible('reemitirComNovoNumero', $venda);
+    }
+
+    public function test_nota_da_propria_venda_e_vinculada_em_vez_de_reemitida(): void
+    {
+        $venda = $this->vendaRecusadaPorDuplicidade();
+        $numero = $venda->nfEmissaoAtual->numero;
+
+        // 1ª tentativa (inv-0) foi autorizada; o retorno chegou pelo webhook com a chave da rejeição.
+        NfeWebhook::create([
+            'nfw_evento' => 'issued_successfully',
+            'nfw_invoice_id' => 'inv-0',
+            'nfw_venda_id' => $venda->id,
+            'nfw_payload' => ['id' => 'inv-0', 'status' => 'Issued', 'number' => $numero, 'accessKey' => '52261223077901000187650010000000071000000077'],
+        ]);
+        $this->respostas[self::URL_EMISSAO.'/inv-0'] = ['id' => 'inv-0', 'status' => 'Issued', 'number' => $numero];
+
+        Livewire::test(ListVendas::class)
+            ->assertTableActionVisible('vincularNotaAutorizada', $venda)
+            ->callTableAction('vincularNotaAutorizada', $venda)
+            ->assertNotified('Venda ligada à NFC-e autorizada');
+
+        $venda->refresh();
+        $this->assertSame('inv-0', $venda->venda_id_nfe);
+        $this->assertSame('Issued', $venda->venda_status_nfe);
+        $this->assertSame(NfEmissao::STATUS_AUTORIZADA, $venda->nfEmissaoAtual->status);
+        $this->assertSame($numero, $venda->nfEmissaoAtual->numero);
+        $this->assertNull($venda->nfEmissaoAtual->motivo_rejeicao);
+    }
+
+    public function test_vincular_recusa_nota_que_nao_esta_autorizada(): void
+    {
+        $venda = $this->vendaRecusadaPorDuplicidade();
+        $this->respostas[self::URL_EMISSAO.'/inv-0'] = ['id' => 'inv-0', 'status' => 'Cancelled', 'number' => $venda->nfEmissaoAtual->numero];
+
+        $this->expectException(NfeIoException::class);
+
+        app(ReenvioNfeService::class)->vincularNotaAutorizada($venda, 'inv-0');
+    }
+
+    public function test_sem_nota_nos_webhooks_nao_oferece_vincular(): void
+    {
+        $venda = $this->vendaRecusadaPorDuplicidade();
+
+        Livewire::test(ListVendas::class)
+            ->assertTableActionHidden('vincularNotaAutorizada', $venda)
+            ->assertTableActionVisible('reemitirComNovoNumero', $venda);
     }
 }
