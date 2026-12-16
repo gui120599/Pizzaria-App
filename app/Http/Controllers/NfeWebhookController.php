@@ -26,7 +26,7 @@ class NfeWebhookController extends Controller
 
         if ($venda && filled($data['status'] ?? null)) {
             $venda->update(['venda_status_nfe' => $data['status']]);
-            NfEmissao::espelharStatus($data['id'], $data['status'], NfEmissao::motivoDoRetorno($data));
+            NfEmissao::espelharStatus($data['id'], $data['status'], NfEmissao::motivoDoRetorno($data), NfEmissao::chaveDoRetorno($data));
         }
 
         NfeWebhook::create([

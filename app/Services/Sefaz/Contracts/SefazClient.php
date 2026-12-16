@@ -50,4 +50,15 @@ interface SefazClient
      * @throws SefazAutenticacaoException|SefazIndisponivelException
      */
     public function confirmarOperacao(string $chave): void;
+
+    /**
+     * Consulta de situação da nota emitida pela própria empresa
+     * (NfeConsultaProtocolo), no modelo indicado pela chave (55 ou 65).
+     * cStat 100/150 = autorizada; 101/151/155 = cancelada; 217 = não consta.
+     *
+     * @return array{cstat: string, motivo: string, protocolo: ?string}
+     *
+     * @throws SefazAutenticacaoException|SefazIndisponivelException
+     */
+    public function consultarSituacao(string $chave): array;
 }

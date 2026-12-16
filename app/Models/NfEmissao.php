@@ -49,6 +49,8 @@ class NfEmissao extends Model
         'numero',
         'status',
         'nfeio_id',
+        'chave_acesso',
+        'protocolo_autorizacao',
         'decisao_envio',
         'user_id',
         'enviada_em',
@@ -93,9 +95,10 @@ class NfEmissao extends Model
      * Espelha o status vindo da NFe.io (webhook/polling/cancelamento). O motivo
      * da rejeição acompanha o status de erro; autorizada, ele é limpo.
      */
-    public function atualizarStatus(string $status, ?string $motivoRejeicao = null): void
+    public function atualizarStatus(string $status, ?string $motivoRejeicao = null, ?string $chaveAcesso = null): void
     {
         $this->status = $status;
+        $this->chave_acesso = $chaveAcesso ?? $this->chave_acesso;
 
         if (in_array($status, self::STATUS_COM_ERRO, true)) {
             $this->motivo_rejeicao = $motivoRejeicao ?? $this->motivo_rejeicao;
@@ -111,13 +114,13 @@ class NfEmissao extends Model
     }
 
     /** Mantém o status alinhado com a NFe.io a partir do id da nota lá (webhook, polling, cancelamento). */
-    public static function espelharStatus(?string $nfeioId, string $status, ?string $motivoRejeicao = null): void
+    public static function espelharStatus(?string $nfeioId, string $status, ?string $motivoRejeicao = null, ?string $chaveAcesso = null): void
     {
         if (blank($nfeioId)) {
             return;
         }
 
-        static::where('nfeio_id', $nfeioId)->first()?->atualizarStatus($status, $motivoRejeicao);
+        static::where('nfeio_id', $nfeioId)->first()?->atualizarStatus($status, $motivoRejeicao, $chaveAcesso);
     }
 
     /**
@@ -149,6 +152,18 @@ class NfEmissao extends Model
         }
 
         return null;
+    }
+
+    /**
+     * Chave de acesso num retorno da NFe.io (consulta, listagem ou webhook).
+     *
+     * @param  array<string, mixed>  $retorno
+     */
+    public static function chaveDoRetorno(array $retorno): ?string
+    {
+        $chave = $retorno['authorization']['accessKey'] ?? null;
+
+        return is_string($chave) && preg_match('/^\d{44}$/', $chave) ? $chave : null;
     }
 
     /** Rejeição por número já usado em outra nota na SEFAZ (duplicidade com chave de acesso diferente). */
